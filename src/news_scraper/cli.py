@@ -7,7 +7,7 @@ from dataclasses import asdict
 from sqlmodel import Session, col, select
 
 from news_scraper.db.models import Article, Source
-from news_scraper.db.session import get_engine, init_db
+from news_scraper.db.sessions import get_engine, init_db
 from news_scraper.logging_config import setup_logging
 from news_scraper.pipeline.ingest import run_source
 from news_scraper.settings import get_settings, load_sources
