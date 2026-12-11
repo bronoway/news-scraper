@@ -1,21 +1,21 @@
 sources:
-  - id: example-news            # TODO: short slug for your publisher
-    name: Example News          # TODO: publisher name
-    homepage_url: https://www.example-news.com
+  - id: guardian-world
+    name: The Guardian
+    homepage_url: https://www.theguardian.com
     language: en
-    country: US
+    country: GB
     enabled: true
     endpoints:
       - type: rss
-        url: https://www.example-news.com/rss.xml   # TODO: real feed URL
-        schedule: "0 * * * *"   # unused until Milestone 3
+        url: https://www.theguardian.com/international/rss   # verify it opens as XML in your browser
+        schedule: "0 * * * *"
     access:
       respect_robots: true
       min_delay_seconds: 5
-      max_concurrency: 1        # M1 is always sequential; field is read from M3
+      max_concurrency: 1
       allowed_domains:
-        - www.example-news.com
-        - example-news.com
+        - www.theguardian.com
+        - theguardian.com
     extraction:
       primary: trafilatura
     validation:
