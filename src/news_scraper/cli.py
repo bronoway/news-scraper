@@ -1,7 +1,9 @@
-"""Command line: init-db | run-once | show-articles | health | start-scheduler | serve"""
+"""Commands for ingestion, inspection, scheduling and user management."""
 import argparse
+import getpass
 import json
 import sys
+import warnings
 from dataclasses import asdict
 
 from sqlmodel import Session, col, select
@@ -103,15 +105,58 @@ def cmd_start_scheduler(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_user(args: argparse.Namespace) -> int:
+    from sqlalchemy.exc import IntegrityError
+
+    from news_scraper.auth import create_user, reset_password
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            password = getpass.getpass("Password: ")
+            confirmation = getpass.getpass("Confirm password: ")
+    except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+        print("A secure interactive password prompt is required.", file=sys.stderr)
+        return 1
+    if password != confirmation:
+        print("Passwords do not match.", file=sys.stderr)
+        return 1
+    engine = get_initialized_engine(get_settings().database_url)
+    try:
+        if args.command == "create-user":
+            create_user(engine, args.username, password, args.role)
+            print("User created.")
+        else:
+            reset_password(engine, args.username, password)
+            print("Password updated. Existing sessions revoked.")
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except IntegrityError:
+        print("User could not be saved.", file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from news_scraper.api import create_app
+    from news_scraper.auth import validate_auth_settings
 
     settings = get_settings()
+    try:
+        validate_auth_settings(settings)
+        if not settings.auth_cookie_secure and args.host not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("Insecure session cookies require a loopback bind address")
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     engine = get_initialized_engine(settings.database_url)
-    print(f"Dashboard: http://{args.host}:{args.port}/   API docs: http://{args.host}:{args.port}/docs")
-    uvicorn.run(create_app(engine, settings), host=args.host, port=args.port, log_level="info")
+    print(f"Dashboard: {settings.auth_origin}/   API docs: {settings.auth_origin}/docs")
+    uvicorn.run(create_app(engine, settings), host=args.host, port=args.port, log_level="info", proxy_headers=False)
     return 0
 
 
@@ -134,7 +179,14 @@ def main() -> int:
     sched = sub.add_parser("start-scheduler", help="run the scheduled jobs until Ctrl+C")
     sched.add_argument("--run-now", action="store_true", help="also run every job once immediately at startup")
     sched.set_defaults(func=cmd_start_scheduler)
-    serve = sub.add_parser("serve", help="start the inspection API and dashboard (local use, no login)")
+    create = sub.add_parser("create-user", help="create a user with an interactive password prompt")
+    create.add_argument("--username", required=True)
+    create.add_argument("--role", choices=("admin", "viewer"), required=True)
+    create.set_defaults(func=cmd_user)
+    reset = sub.add_parser("reset-password", help="reset a user password and revoke existing sessions")
+    reset.add_argument("--username", required=True)
+    reset.set_defaults(func=cmd_user)
+    serve = sub.add_parser("serve", help="start the authenticated inspection API and dashboard")
     serve.add_argument("--host", default="127.0.0.1", help="keep 127.0.0.1 unless you know why you need otherwise")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=cmd_serve)

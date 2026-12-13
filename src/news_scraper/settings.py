@@ -23,6 +23,9 @@ class Settings(BaseModel):
     scheduler_run_limit: int = 25  # Maximum new article fetches per run.
     scheduler_jitter_seconds: int = 60  # Spread scheduled requests across publishers.
     log_level: str = "INFO"
+    auth_origin: str = ""
+    auth_cookie_secure: bool = True
+    auth_session_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
 
     @property
     def user_agent(self) -> str:

@@ -2,18 +2,27 @@ import pytest
 from fastapi.testclient import TestClient
 
 from news_scraper.api import create_app
+from news_scraper.auth import create_user
 from news_scraper.dashboard import DASHBOARD_HTML
 from news_scraper.pipeline.ingest import run_source
 from news_scraper.settings import Settings
 from test_pipeline import build, healthy_handler
 
 
+def admin_client(engine, **kwargs):
+    settings = Settings(auth_origin="https://testserver")
+    create_user(engine, "admin", "Synthetic test password!", "admin")
+    client = TestClient(create_app(engine, settings, **kwargs), base_url=settings.auth_origin,
+                        headers={"Origin": settings.auth_origin})
+    assert client.post("/auth/login", json={"username": "admin", "password": "Synthetic test password!"}).status_code == 200
+    return client
+
+
 @pytest.fixture
 def api(tmp_path):
     engine, cfg, fetcher = build(tmp_path, healthy_handler)
     run_source(engine, Settings(), cfg, fetcher=fetcher)  # 2 extracted, 1 duplicate, 1 failed (404)
-    app = create_app(engine, Settings(), sources_loader=lambda: {cfg.id: cfg}, fetcher_factory=lambda c: fetcher)
-    return TestClient(app), cfg
+    return admin_client(engine, sources_loader=lambda: {cfg.id: cfg}, fetcher_factory=lambda c: fetcher), cfg
 
 
 def test_sources_lists_health_and_status_counts(api):
@@ -76,7 +85,7 @@ def test_retry_endpoint_statuses(api):
 def test_retry_when_source_was_removed_from_config(tmp_path):
     engine, cfg, fetcher = build(tmp_path, healthy_handler)
     run_source(engine, Settings(), cfg, fetcher=fetcher)
-    client = TestClient(create_app(engine, Settings(), sources_loader=lambda: {}))
+    client = admin_client(engine, sources_loader=lambda: {})
     failed = client.get("/articles?status=failed").json()["items"][0]["id"]
     assert client.post(f"/articles/{failed}/retry").status_code == 409
 

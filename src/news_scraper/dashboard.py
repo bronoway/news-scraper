@@ -57,13 +57,14 @@ DASHBOARD_HTML = r"""<!doctype html>
 <main>
   <h1>Source ledger</h1>
   <p class="sub" id="stamp">loading&hellip;</p>
+  <button type="button" id="logout">Sign out</button>
   <div class="banner" id="banner"></div>
   <h2>Sources &middot; last 7 days</h2>
   <div id="sources"></div>
   <h2>Recent failures</h2>
   <div id="failures"></div>
-  <footer>Local only, no login. Refreshes every 30 s. JSON: <a href="/sources">/sources</a>
-    &middot; <a href="/failures">/failures</a> &middot; <a href="/docs">/docs</a></footer>
+  <footer>Private access. Refreshes every 30 s. JSON: <a href="/sources">/sources</a>
+    &middot; <a href="/failures">/failures</a> &middot; <a id="docs-link" href="/docs" hidden>/docs</a></footer>
 </main>
 <script>
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
@@ -126,12 +127,33 @@ function renderFailures(list) {
   root.append(t);
 }
 
+async function authenticatedJson(url) {
+  const response = await fetch(url);
+  if (response.status === 401) { window.location.replace('/login'); throw new Error('Session expired'); }
+  if (!response.ok) throw new Error(url + ' ' + response.status);
+  return response.json();
+}
+document.getElementById('logout').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/auth/logout', {method: 'POST'});
+    if (response.ok || response.status === 401) window.location.replace('/login');
+    else throw new Error('Sign-out failed');
+  } catch (e) {
+    const banner = document.getElementById('banner');
+    banner.textContent = e.message;
+    banner.style.display = 'block';
+  }
+});
+authenticatedJson('/auth/me').then(user => {
+  document.getElementById('docs-link').hidden = user.role !== 'admin';
+}).catch(() => {});
+
 async function refresh() {
   const banner = document.getElementById('banner');
   try {
     const [sources, failures] = await Promise.all([
-      fetch('/sources').then(r => { if (!r.ok) throw new Error('/sources ' + r.status); return r.json(); }),
-      fetch('/failures?limit=15').then(r => { if (!r.ok) throw new Error('/failures ' + r.status); return r.json(); })]);
+      authenticatedJson('/sources'),
+      authenticatedJson('/failures?limit=15')]);
     renderSources(sources); renderFailures(failures);
     banner.style.display = 'none';
     document.getElementById('stamp').textContent = 'refreshed ' + new Date().toLocaleTimeString() + ' (your local time)';
@@ -140,6 +162,74 @@ async function refresh() {
   }
 }
 refresh(); setInterval(refresh, 30000);
+</script>
+</body>
+</html>
+"""
+
+
+LOGIN_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — Source ledger</title>
+<style>
+  :root { color-scheme: light dark; --paper: #f3efe6; --ink: #16130e; --mute: #6b655a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #14120e; --ink: #ece6d6; --mute: #9a9384; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+         font: 15px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  main { max-width: 440px; margin: 12vh auto; padding: 24px; }
+  h1 { font: 700 42px/1 Georgia, serif; margin: 0 0 8px; }
+  p { color: var(--mute); }
+  form { border-top: 3px solid var(--ink); padding-top: 18px; }
+  label { display: block; margin: 12px 0 4px; }
+  input, button { width: 100%; padding: 12px; font: inherit; border: 1px solid var(--ink); border-radius: 0; }
+  input { background: var(--paper); color: var(--ink); }
+  button { margin-top: 18px; background: var(--ink); color: var(--paper); cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Source ledger</h1>
+  <p>Sign in to access the news scraper.</p>
+  <form id="login" method="post">
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" required maxlength="64">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required maxlength="128">
+    <button type="submit">Sign in</button>
+    <p id="message" role="alert"></p>
+    <noscript>JavaScript is required to sign in.</noscript>
+  </form>
+</main>
+<script>
+const form = document.getElementById('login');
+const message = document.getElementById('message');
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = form.querySelector('button');
+  button.disabled = true;
+  message.textContent = '';
+  try {
+    const response = await fetch('/auth/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: document.getElementById('username').value,
+                            password: document.getElementById('password').value})
+    });
+    if (response.ok) { window.location.replace('/'); return; }
+    message.textContent = response.status === 429 ? 'Too many attempts. Try again later.' : 'Sign-in failed.';
+  } catch {
+    message.textContent = 'Could not connect. Try again.';
+  } finally {
+    document.getElementById('password').value = '';
+    button.disabled = false;
+  }
+});
 </script>
 </body>
 </html>
