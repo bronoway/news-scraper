@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import feedparser
 
-from news_scraper.discovery.normalize import normalize_url
+from news_scraper.discovery.normalize import add_unseen_url
 
 
 @dataclass(frozen=True)
@@ -25,15 +25,8 @@ def parse_feed(content: bytes) -> list[DiscoveredUrl]:
     seen: set[str] = set()
     for entry in feed.entries:
         link = entry.get("link")
-        if not link:
+        if not link or not add_unseen_url(link, seen):
             continue
-        try:
-            key = normalize_url(link)
-        except ValueError:
-            continue
-        if key in seen:  # same article twice inside one feed
-            continue
-        seen.add(key)
         parsed = entry.get("published_parsed") or entry.get("updated_parsed")
         published = datetime(*parsed[:6], tzinfo=timezone.utc) if parsed else None  # feedparser gives UTC
         found.append(DiscoveredUrl(url=link, title=entry.get("title"), published_at=published))

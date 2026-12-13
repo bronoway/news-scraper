@@ -1,6 +1,6 @@
 import pytest
 
-from news_scraper.discovery.normalize import content_hash, normalize_url
+from news_scraper.discovery.normalize import add_unseen_url, content_hash, normalize_url
 
 
 def test_strips_tracking_fragment_and_trailing_slash():
@@ -18,3 +18,17 @@ def test_rejects_non_http():
 
 def test_content_hash_ignores_whitespace_and_case():
     assert content_hash("Hello  World", "Body\ntext") == content_hash("hello world", "body text")
+
+
+def test_add_unseen_url_normalizes_and_rejects_duplicates():
+    seen = set()
+    assert add_unseen_url("https://EX.com/a/?utm_source=x", seen)
+    assert not add_unseen_url("https://ex.com/a", seen)
+    assert seen == {"https://ex.com/a"}
+
+
+def test_add_unseen_url_rejects_invalid_urls():
+    seen = set()
+    assert not add_unseen_url("ftp://ex.com/a", seen)
+    assert not add_unseen_url("https://ex.com:invalid/a", seen)
+    assert not seen

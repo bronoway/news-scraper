@@ -28,6 +28,17 @@ def normalize_url(url: str) -> str:
     return urlunsplit((scheme, netloc, path, urlencode(query), ""))
 
 
+def add_unseen_url(url: str, seen: set[str]) -> bool:
+    try:
+        key = normalize_url(url)
+    except ValueError:
+        return False
+    if key in seen:
+        return False
+    seen.add(key)
+    return True
+
+
 def sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

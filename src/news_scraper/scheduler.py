@@ -13,6 +13,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.engine import Engine
 
+from news_scraper.db.models import utcnow
 from news_scraper.fetching.http_client import PoliteFetcher
 from news_scraper.pipeline.ingest import run_source
 from news_scraper.settings import EndpointConfig, Settings, SourceConfig
@@ -84,7 +85,7 @@ def build_scheduler(engine: Engine, settings: Settings, sources: dict[str, Sourc
             trigger.jitter = settings.scheduler_jitter_seconds
             extra = {}
             if run_now:  # NOTE: passing next_run_time=None would create the job PAUSED, so only pass it when set
-                extra["next_run_time"] = _now_utc()
+                extra["next_run_time"] = utcnow()
             scheduler.add_job(
                 runner.run_endpoint, trigger, args=[ep], id=job_id(cfg, ep), name=f"{cfg.id} {ep.type}",
                 max_instances=1,  # APScheduler-level guard; the source lock above is the real rate limit
@@ -92,8 +93,3 @@ def build_scheduler(engine: Engine, settings: Settings, sources: dict[str, Sourc
                 misfire_grace_time=300,  # a run up to 5 min late still happens (my assumption)
                 replace_existing=True, **extra)
     return scheduler, runners
-
-
-def _now_utc():
-    from datetime import datetime, timezone
-    return datetime.now(timezone.utc)

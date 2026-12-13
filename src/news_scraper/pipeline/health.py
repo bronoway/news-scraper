@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
-from news_scraper.db.models import Article, ExtractionRun, Source, SourceEndpoint
+from news_scraper.db.models import Article, ExtractionRun, SourceEndpoint, utcnow
+from news_scraper.db.queries import get_source_by_slug
 
 # ASSUMPTIONS from the project plan (not measured on real data): validate them against your source.
 DEGRADED_AFTER = 3  # consecutive failed discovery runs, or fetch runs with zero successful fetches
@@ -45,10 +46,6 @@ class SourceHealth:
     consecutive_discovery_failures: int = 0
 
 
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)  # SQLModel's datetime columns are timezone-aware UTC
-
-
 def _recent_fetch_runs_without_success(session: Session, source_id: int, n: int) -> bool:
     """True if the last `n` runs that fetched anything had zero successful fetches."""
     stmt = (select(ExtractionRun.run_id, ExtractionRun.status)
@@ -64,10 +61,10 @@ def _recent_fetch_runs_without_success(session: Session, source_id: int, n: int)
 
 def compute_health(session: Session, slug: str, days: int = 7, now: datetime | None = None) -> SourceHealth | None:
     """`now` must be timezone-aware UTC (only tests pass it). Returns None for an unknown source."""
-    src = session.exec(select(Source).where(Source.slug == slug)).first()
+    src = get_source_by_slug(session, slug)
     if src is None:
         return None
-    now = now or _utc_now()
+    now = now or utcnow()
     since = now - timedelta(days=days)
 
     grouped = session.exec(

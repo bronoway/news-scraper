@@ -6,8 +6,9 @@ from dataclasses import asdict
 
 from sqlmodel import Session, col, select
 
-from news_scraper.db.models import Article, Source
-from news_scraper.db.session import get_engine, init_db
+from news_scraper.db.models import Article
+from news_scraper.db.queries import get_source_by_slug
+from news_scraper.db.session import get_engine, get_initialized_engine
 from news_scraper.logging_config import setup_logging
 from news_scraper.pipeline.health import compute_health
 from news_scraper.pipeline.ingest import run_source
@@ -15,7 +16,7 @@ from news_scraper.settings import get_settings, load_sources
 
 
 def cmd_init_db(_: argparse.Namespace) -> int:
-    init_db(get_engine(get_settings().database_url))
+    get_initialized_engine(get_settings().database_url)
     print("Database ready.")
     return 0
 
@@ -27,8 +28,7 @@ def cmd_run_once(args: argparse.Namespace) -> int:
     if cfg is None or not cfg.enabled:
         print(f"Source {args.source!r} not found or disabled. Available: {', '.join(sources) or 'none'}")
         return 1
-    engine = get_engine(settings.database_url)
-    init_db(engine)  # idempotent
+    engine = get_initialized_engine(settings.database_url)
     stats = run_source(engine, settings, cfg, limit=args.limit)
     print(json.dumps(asdict(stats), indent=2))
     return 0
@@ -37,7 +37,7 @@ def cmd_run_once(args: argparse.Namespace) -> int:
 def cmd_show(args: argparse.Namespace) -> int:
     engine = get_engine(get_settings().database_url)
     with Session(engine) as session:
-        src = session.exec(select(Source).where(Source.slug == args.source)).first()
+        src = get_source_by_slug(session, args.source)
         if src is None:
             print("Unknown source (has it been run yet?).")
             return 1
@@ -77,8 +77,7 @@ def cmd_start_scheduler(args: argparse.Namespace) -> int:
 
     settings = get_settings()
     sources = load_sources(settings.sources_file)
-    engine = get_engine(settings.database_url)
-    init_db(engine)
+    engine = get_initialized_engine(settings.database_url)
     try:
         scheduler, runners = build_scheduler(engine, settings, sources, run_now=args.run_now)
     except ValueError as exc:  # bad cron string in sources.yaml
@@ -107,8 +106,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from news_scraper.api import create_app
 
     settings = get_settings()
-    engine = get_engine(settings.database_url)
-    init_db(engine)
+    engine = get_initialized_engine(settings.database_url)
     print(f"Dashboard: http://{args.host}:{args.port}/   API docs: http://{args.host}:{args.port}/docs")
     uvicorn.run(create_app(engine, settings), host=args.host, port=args.port, log_level="info")
     return 0

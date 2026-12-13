@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from lxml import etree  # installed as a trafilatura dependency
 
-from news_scraper.discovery.normalize import normalize_url, parse_iso_datetime
+from news_scraper.discovery.normalize import add_unseen_url, parse_iso_datetime
 from news_scraper.discovery.rss import DiscoveredUrl
 
 MAX_BYTES = 50 * 1024 * 1024  # my cap on decompressed size (zip-bomb guard)
@@ -59,15 +59,8 @@ def parse_sitemap(content: bytes) -> SitemapContent:
         seen: set[str] = set()
         for el in root.xpath("./*[local-name()='url']"):
             loc = _first(el, "loc")
-            if not loc:
+            if not loc or not add_unseen_url(loc, seen):
                 continue
-            try:
-                key = normalize_url(loc)
-            except ValueError:
-                continue
-            if key in seen:
-                continue
-            seen.add(key)
             # Google News sitemaps carry <news:publication_date>; plain ones only have <lastmod>.
             when = parse_iso_datetime(_first(el, "publication_date")) or parse_iso_datetime(_first(el, "lastmod"))
             out.urls.append(DiscoveredUrl(url=loc, title=_first(el, "title"), published_at=when, via="sitemap"))

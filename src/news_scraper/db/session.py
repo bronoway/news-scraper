@@ -26,3 +26,9 @@ def get_engine(database_url: str) -> Engine:
 
 def init_db(engine: Engine) -> None:
     SQLModel.metadata.create_all(engine)  # safe to run repeatedly; migrations come later
+
+
+def get_initialized_engine(database_url: str) -> Engine:
+    engine = get_engine(database_url)
+    init_db(engine)
+    return engine

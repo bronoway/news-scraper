@@ -16,6 +16,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
 from news_scraper.db.models import Article, ArticleRawHtml, ExtractionRun, Source, SourceEndpoint, utcnow
+from news_scraper.db.queries import get_source_by_slug
 from news_scraper.discovery.normalize import content_hash, normalize_url, parse_iso_datetime, sha256_hex
 from news_scraper.discovery.rss import DiscoveredUrl, parse_feed
 from news_scraper.discovery.sitemap import newest_first, parse_sitemap
@@ -86,7 +87,7 @@ def _pick_canonical(raw: str | None, allowed: list[str]) -> str | None:
 
 def _sync_source(session: Session, cfg: SourceConfig) -> tuple[Source, dict[tuple[str, str], SourceEndpoint]]:
     """Mirror the YAML config into the DB so articles have a source row to point at."""
-    row = session.exec(select(Source).where(Source.slug == cfg.id)).first()
+    row = get_source_by_slug(session, cfg.id)
     if row is None:
         row = Source(slug=cfg.id, name=cfg.name, homepage_url=cfg.homepage_url,
                      language=cfg.language, country=cfg.country, is_active=cfg.enabled)
