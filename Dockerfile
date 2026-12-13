@@ -16,8 +16,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1
 COPY --from=builder /app/.venv /app/.venv
 COPY config/ ./config/
-RUN groupadd --gid 10001 news \
-    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin news \
+RUN groupadd --gid 10001 news-scraper \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin news-scraper \
     && mkdir -p /app/data \
     && chown 10001:10001 /app/data
 USER 10001:10001
