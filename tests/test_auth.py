@@ -63,7 +63,7 @@ def test_login_cookie_and_hashed_storage(auth_api):
         assert user.password_hash.startswith("$argon2id$")
         assert PASSWORD not in user.password_hash
     assert client.get("/auth/me").json()["role"] == "admin"
-    assert client.get("/").status_code == 200
+    assert 'href="/docs"' in client.get("/").text
     assert client.get("/login", follow_redirects=False).status_code == 303
     assert client.get("/openapi.json").status_code == 200
     assert client.get("/docs").status_code == 200
@@ -275,3 +275,13 @@ def test_insecure_public_bind_rejected(monkeypatch):
         assert cmd_serve(Namespace(host="0.0.0.0", port=8000)) == 1
     finally:
         get_settings.cache_clear()
+
+
+def test_dashboard_uses_schema_link_when_interactive_docs_disabled(tmp_path):
+    engine = get_initialized_engine(f"sqlite:///{tmp_path / 'docs-disabled.db'}")
+    create_user(engine, "admin", PASSWORD, "admin")
+    settings = Settings(auth_origin=ORIGIN, enable_api_docs=False)
+    with TestClient(create_app(engine, settings), base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        assert login(client).status_code == 200
+        assert 'href="/openapi.json"' in client.get("/").text
+        assert client.get("/docs").status_code == 404

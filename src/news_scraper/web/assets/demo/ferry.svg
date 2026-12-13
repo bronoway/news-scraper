@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540">
+<title>Synthetic editorial illustration of a ferry</title>
+<rect width="960" height="540" fill="#dfe9dd"/>
+<circle cx="770" cy="116" r="56" fill="#f1c875"/>
+<path d="M0 230 175 130 350 225 457 178 600 236 770 174 960 230V540H0" fill="#a6bda7"/>
+<path d="M0 265Q210 240 425 276T960 263V540H0" fill="#487e78"/>
+<path d="M0 389Q200 360 430 392T960 382V540H0" fill="#28675f"/>
+<g fill="none" stroke="#b6d3c6" stroke-width="5" opacity=".7"><path d="M25 321h150m500 38h190M40 476h200m495-32h180M300 503h190"/></g>
+<path d="M244 319h469l-64 90H321Z" fill="#17352e"/><path d="M274 319h398l-44 55H310Z" fill="#fffaf0"/>
+<rect x="327" y="235" width="293" height="85" rx="10" fill="#f4f5ef"/><path d="M352 235l38-54h165l38 54" fill="#fffaf0"/>
+<g fill="#146b58"><rect x="350" y="257" width="54" height="41" rx="4"/><rect x="418" y="257" width="54" height="41" rx="4"/><rect x="486" y="257" width="54" height="41" rx="4"/><rect x="554" y="257" width="45" height="41" rx="4"/></g>
+<path d="M490 180v-37h55" fill="none" stroke="#17352e" stroke-width="8" stroke-linecap="round"/>
+<path d="M220 425q210 21 504-4" fill="none" stroke="#e3f1e9" stroke-width="7" stroke-linecap="round"/>
+</svg>

@@ -6,7 +6,7 @@ from sqlmodel import Session, select
 
 from news_scraper.api import _excerpt, create_app
 from news_scraper.auth import create_user
-from news_scraper.dashboard import DASHBOARD_HTML
+from news_scraper.dashboard import DASHBOARD_HTML, WEB_ROOT
 from news_scraper.db.models import Article, utcnow
 from news_scraper.pipeline.ingest import run_source
 from news_scraper.settings import Settings
@@ -168,6 +168,10 @@ def test_retry_when_source_was_removed_from_config(tmp_path):
 def test_dashboard_page_is_served_and_never_uses_innerhtml(api):
     client, _ = api
     res = client.get("/")
-    assert res.status_code == 200 and "Source ledger" in res.text
+    assert res.status_code == 200 and "News Desk" in res.text
+    assert 'src="/assets/dashboard.js"' in res.text
     # remote text (titles, error messages) must only ever go through textContent
     assert "innerHTML" not in DASHBOARD_HTML and "insertAdjacentHTML" not in DASHBOARD_HTML
+    for script in (WEB_ROOT / "assets").glob("*.js"):
+        content = script.read_text(encoding="utf-8")
+        assert "innerHTML" not in content and "insertAdjacentHTML" not in content

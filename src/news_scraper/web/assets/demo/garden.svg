@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540">
+<title>Synthetic illustration of a demonstration garden</title>
+<rect width="960" height="540" fill="#dfe9dd"/><circle cx="790" cy="100" r="55" fill="#f1c875"/>
+<path d="M0 260q200-110 390-10t570-2v292H0" fill="#a6bda7"/><path d="M0 340q300-60 480 0t480 0v200H0" fill="#487e78"/>
+<path d="M220 320h520l140 160H80Z" fill="#8c684f"/><path d="M220 320h520l32 36H188Z" fill="#c89b72"/>
+<g fill="none" stroke="#17352e" stroke-width="10" stroke-linecap="round"><path d="M320 380v-94M480 390V256M640 380v-94"/></g>
+<g fill="#146b58"><path d="M320 335q-90-7-89-80 85-8 89 80M320 326q84-6 87-78-80-12-87 78"/><path d="M480 320q-98-10-98-87 95-5 98 87M480 310q91-10 93-91-91-10-93 91"/><path d="M640 335q-90-7-89-80 85-8 89 80M640 326q84-6 87-78-80-12-87 78"/></g>
+<path d="M116 420h728" stroke="#17352e" stroke-width="8" stroke-dasharray="20 14"/><g fill="#d5eef0"><path d="M320 435q-18 24 0 32 18-8 0-32M480 435q-18 24 0 32 18-8 0-32M640 435q-18 24 0 32 18-8 0-32"/></g>
+</svg>

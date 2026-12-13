@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>News Desk — Private workspace</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/dashboard.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <a class="brand" href="#overview">NEWS / DESK</a>
+      <p class="sidebar-subtitle">Private news workspace</p>
+      <nav aria-label="News navigation">
+        <p class="nav-label">Workspace</p>
+        <a data-view="overview" href="#overview">Overview</a>
+        <a data-view="articles" href="#articles">Article feed</a>
+        <a data-view="sources" href="#sources">Sources</a>
+      </nav>
+      <nav id="admin-nav" aria-label="Administration" hidden>
+        <p class="nav-label">Administration</p>
+        <a data-view="health" href="#health">System health</a>
+        <a data-view="failures" href="#failures">Failures &amp; retries</a>
+        <a id="docs-link" href="__API_DOCS_PATH__">API documentation</a>
+      </nav>
+      <div class="account">
+        <p id="account-name">Connecting…</p>
+        <button id="logout" type="button" class="signout">Sign out</button>
+      </div>
+    </aside>
+    <main id="main-content" class="main-content" tabindex="-1">
+      <div class="workspace-header">
+        <p class="eyebrow" id="context">News Desk / Workspace</p>
+        <p class="connection" id="connection" role="status">Connecting…</p>
+        <p id="stamp" class="muted small"></p>
+      </div>
+      <div id="banner" class="banner" role="alert" hidden>
+        <span id="banner-message"></span>
+        <button id="reload" class="button secondary" type="button">Try again</button>
+      </div>
+      <section id="view">
+        <div class="page-heading"><h1>Loading workspace</h1><p>Retrieving your news articles.</p></div>
+        <div class="skeleton-card"><span></span><span></span><span></span></div>
+      </section>
+    </main>
+  </div>
+  <noscript><p class="notice">JavaScript is required to browse the authenticated workspace.</p></noscript>
+</body>
+</html>

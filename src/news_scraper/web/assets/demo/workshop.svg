@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540">
+<title>Synthetic illustration of a shared repair workshop</title>
+<rect width="960" height="540" fill="#e7e7d9"/><rect x="86" y="60" width="788" height="340" rx="18" fill="#d6c6aa"/>
+<g stroke="#f4f5ef" stroke-width="3" opacity=".8"><path d="M100 122h760M100 188h760M100 254h760M100 320h760M156 75v310M227 75v310M298 75v310M369 75v310M440 75v310M511 75v310M582 75v310M653 75v310M724 75v310M795 75v310"/></g>
+<g stroke="#17352e" stroke-width="18" stroke-linecap="round" fill="none"><path d="m225 142 0 133M385 131v160M559 133v155M731 137v145"/></g>
+<path d="M178 135h94v40h-94z" fill="#487e78"/><path d="M353 118q32 50 64 0v64q-32 21-64 0z" fill="#487e78"/><path d="M535 117h48v60h-48z" fill="#d6a55c"/><path d="M693 125h76v40h-76z" fill="#487e78"/>
+<rect x="90" y="352" width="780" height="42" rx="6" fill="#17352e"/><rect x="145" y="394" width="44" height="146" fill="#487e78"/><rect x="771" y="394" width="44" height="146" fill="#487e78"/>
+<rect x="418" y="293" width="150" height="59" rx="5" fill="#146b58"/><path d="M440 293v-29h106v29" fill="none" stroke="#17352e" stroke-width="12"/>
+</svg>

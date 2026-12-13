@@ -4,7 +4,7 @@ News Scraper is a Python-based news article ingestion service. It discovers
 articles through RSS feeds and XML sitemaps, retrieves and extracts their content,
 validates and deduplicates records, and stores structured information in SQLite.
 It includes automated collection, an authenticated REST API and a browser-based
-dashboard for monitoring source health and extraction failures.
+dashboard for browsing articles and, for administrators, monitoring source health and extraction failures.
 
 ## Features
 
@@ -118,7 +118,29 @@ uv run --no-sync --env-file .env.demo python -m news_scraper.cli serve
 Open [http://127.0.0.1:8000/login](http://127.0.0.1:8000/login).
 Sign in using the account created above. The authenticated dashboard is at
 `/`, and interactive API documentation is available to administrators at
-`/docs` in the default development configuration.
+`/docs` in the default development configuration. The viewer can browse the overview,
+article feed, detail and sources. Admin accounts additionally see statistics,
+source health and failures with eligible retry controls. The UI refreshes every
+30 seconds when not interacting with a control. UTC timestamps are labelled;
+scheduler run timing is not yet exposed.
+
+### Frontend development
+
+The frontend is packaged in `src/news_scraper/web/`. Edit `index.html` and
+`login.html`, shared `assets/styles.css`, or the JavaScript modules under
+`assets/`. The backend serves these files from the same origin at `/`,
+`/login` and `/assets/`; no Node.js build or CDN is required. CSS uses Inter
+when available on the device and system fonts otherwise. The dashboard's
+hash navigation does not change the REST API routes. Restart the API after
+editing HTML templates; reload the browser after changing static assets.
+For a replacement frontend, use the existing authenticated API endpoints
+through the same origin rather than exposing session tokens in JavaScript.
+
+Demo Wire supplies five original SVG illustrations as article image metadata.
+The frontend only loads the known local assets, not arbitrary publisher image
+URLs. The illustrations are fictional, not photographs of actual events.
+Previously collected demo articles without image metadata show an image fallback;
+new editions include the metadata automatically. No database reset is needed.
 
 ## Collecting synthetic articles
 
@@ -257,7 +279,7 @@ for account provisioning, cookie handling and additional details.
 Article list and detail responses include `excerpt` (up to 200 characters,
 including any ellipsis; null if no text exists) and `lead_image_url` (nullable,
 untrusted stored metadata). The frontend must not load arbitrary publisher images;
-the existing content security policy is unchanged. `q` searches headlines with a
+the frontend maps only known Demo Wire image URLs to bundled same-origin illustrations. Existing rows without image metadata display a fallback. `q` searches headlines with a
 case-insensitive literal substring, combined with existing filters and pagination.
 Article failure reasons are only returned to administrators.
 
@@ -352,7 +374,11 @@ news-scraper/
 │   ├── pipeline/
 │   ├── logging_config.py
 │   ├── scheduler.py
-│   └── settings.py
+│   ├── settings.py
+│   └── web/
+│       ├── index.html
+│       ├── login.html
+│       └── assets/
 ├── scripts/demo_publisher.py
 ├── tests/
 ├── .github/workflows/ci.yml

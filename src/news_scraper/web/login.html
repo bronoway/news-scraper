@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — News Desk</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/login.js"></script>
+</head>
+<body class="login-page">
+  <main class="login-layout">
+    <section class="login-brand" aria-label="News Desk">
+      <p class="brand">NEWS / DESK</p>
+      <h1>Stay curious.<br>Browse the latest collected stories.</h1>
+      <img src="/assets/demo/ferry.svg" alt="Illustration of an electric ferry in a fictional harbor">
+      <p class="small">Synthetic editorial illustration · not real news</p>
+    </section>
+    <section class="login-area">
+      <div class="login-card">
+        <p class="eyebrow">Private access</p>
+        <h2>Sign in</h2>
+        <p class="muted">Use the credentials provided by the workspace owner.</p>
+        <form id="login" method="post">
+          <label for="username">Username</label>
+          <input id="username" autocomplete="username" required maxlength="64" placeholder="Enter your username">
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="Enter your password">
+          <button class="button primary" type="submit">Sign in</button>
+          <p id="message" class="form-message" role="alert"></p>
+          <noscript>JavaScript is required to sign in.</noscript>
+        </form>
+        <p class="small muted">Private workspace · No public registration</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

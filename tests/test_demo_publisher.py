@@ -61,6 +61,11 @@ def test_rss_editions_are_stable_and_advance_hourly(publisher):
         old_url = first[0].url
         old_page = client.get(old_url).text
         assert "not real reporting" in old_page and old_url in old_page
+        assert 'property="og:image"' in old_page
+        for name in ("ferry.svg", "library.svg", "garden.svg", "workshop.svg", "transport-app.svg"):
+            image = client.get(origin + "/images/demo/" + name)
+            assert image.status_code == 200 and image.headers["content-type"] == "image/svg+xml"
+        assert client.get(origin + "/images/demo/unknown.svg").status_code == 404
         assert client.get(origin + "/articles/not-an-hour").status_code == 404
         assert client.get(origin + "/articles/99999999").status_code == 404
         assert client.get(origin + "/.env").status_code == 404
@@ -95,5 +100,7 @@ def test_real_collection_skips_repeats_and_ingests_new_edition(tmp_path, publish
             assert len({a.content_hash for a in articles}) == 6
             assert all(a.status == "extracted" and a.title.startswith("Synthetic:") for a in articles)
             assert all(a.body_char_count >= 300 and a.published_at for a in articles)
+            assert all(a.lead_image_url and a.lead_image_url.startswith(origin + "/images/demo/")
+                       for a in articles)
     finally:
         engine.dispose()

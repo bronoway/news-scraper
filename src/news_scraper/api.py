@@ -1,11 +1,8 @@
 """Authenticated inspection API and monitoring dashboard."""
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import logging
-import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -25,9 +22,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
 
 from news_scraper.auth import Auth, COOKIE_NAME, LoginRequest, session_cookie
-from news_scraper.dashboard import DASHBOARD_HTML, LOGIN_HTML
+from news_scraper.dashboard import DASHBOARD_HTML, LOGIN_HTML, WEB_ROOT
 from news_scraper.db.models import Article, ExtractionRun, Source, User, utcnow
 from news_scraper.pipeline.health import Rate, SourceHealth, compute_health
 from news_scraper.pipeline.retry import retry_article
@@ -38,23 +36,12 @@ from news_scraper.settings import Settings, SourceConfig, load_sources
 log = logging.getLogger(__name__)
 
 
-def _inline_hashes(tag: str) -> str:
-    contents = set()
-    for page in (DASHBOARD_HTML, LOGIN_HTML):
-        contents.update(re.findall(rf"<{tag}>(.*?)</{tag}>", page, flags=re.DOTALL))
-    return " ".join(
-        "'sha256-" + base64.b64encode(hashlib.sha256(content.encode()).digest()).decode() + "'"
-        for content in sorted(contents)
-    )
-
-
 def _content_security_policy(interactive_docs: bool = False) -> str:
     if interactive_docs:
         scripts = "'self' 'unsafe-inline' https://cdn.jsdelivr.net"
         styles = "'self' 'unsafe-inline' https://cdn.jsdelivr.net"
     else:
-        scripts = "'self' " + _inline_hashes("script")
-        styles = "'self' " + _inline_hashes("style")
+        scripts = styles = "'self'"
     return (f"default-src 'none'; script-src {scripts}; style-src {styles}; "
             "connect-src 'self'; img-src 'self' data: https://fastapi.tiangolo.com; "
             "font-src 'self' data:; base-uri 'none'; object-src 'none'; "
@@ -138,6 +125,7 @@ def create_app(engine: Engine, settings: Settings,
 
     app = FastAPI(title="News scraper inspection API", version="0.3.0", debug=False,
                   docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.mount("/assets", StaticFiles(directory=WEB_ROOT / "assets"), name="assets")
     app.state.scheduler = None
     app.state.source_runners = runners
     production = settings.environment == "production"
@@ -251,11 +239,8 @@ def create_app(engine: Engine, settings: Settings,
     def dashboard(request: Request):
         if auth.user_for_token(request.cookies.get(COOKIE_NAME)) is None:
             return RedirectResponse("/login", status_code=303)
-        dashboard_html = DASHBOARD_HTML
-        if not settings.api_docs_enabled:
-            dashboard_html = dashboard_html.replace('href="/docs" hidden>/docs</a>',
-                                                     'href="/openapi.json" hidden>/openapi.json</a>')
-        return HTMLResponse(dashboard_html)
+        docs_path = "/docs" if settings.api_docs_enabled else "/openapi.json"
+        return HTMLResponse(DASHBOARD_HTML.replace("__API_DOCS_PATH__", docs_path))
 
     @app.get("/sources")
     def list_sources(days: int = Query(7, ge=1, le=90), user: User = Depends(current_user)) -> list[dict]:

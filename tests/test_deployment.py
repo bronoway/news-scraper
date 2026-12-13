@@ -1,8 +1,5 @@
-import base64
-import hashlib
 import json
 import logging
-import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -96,7 +93,9 @@ def test_production_scheduler_shares_runner_and_shuts_down(tmp_path):
         assert client.get("/docs").status_code == 404
         assert client.get("/redoc").status_code == 404
         assert client.get("/openapi.json").status_code == 200
-        assert 'href="/openapi.json" hidden' in client.get("/").text
+        page = client.get("/").text
+        assert 'href="/openapi.json"' in page
+        assert 'id="admin-nav" aria-label="Administration" hidden' in page
     assert not scheduler.running and not app.state.source_runners
     assert runner._fetcher is None
 
@@ -129,15 +128,30 @@ def test_production_transport_and_host_validation(tmp_path):
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_csp_allows_existing_inline_scripts_and_styles(tmp_path):
+def test_frontend_assets_are_served_under_same_origin_csp(tmp_path):
     engine = get_initialized_engine(f"sqlite:///{tmp_path / 'csp.db'}")
     client = TestClient(create_app(engine, Settings(auth_origin=ORIGIN)), base_url=ORIGIN)
-    csp = client.get("/login").headers["content-security-policy"]
+    response = client.get("/login")
+    csp = response.headers["content-security-policy"]
+    assert "script-src 'self';" in csp
+    assert "style-src 'self';" in csp
+    assert "connect-src 'self';" in csp
+    assert "'unsafe-inline'" not in csp
     for page in (DASHBOARD_HTML, LOGIN_HTML):
-        for tag in ("script", "style"):
-            for content in re.findall(rf"<{tag}>(.*?)</{tag}>", page, flags=re.DOTALL):
-                digest = base64.b64encode(hashlib.sha256(content.encode()).digest()).decode()
-                assert f"'sha256-{digest}'" in csp
+        assert "<script>" not in page and "<style>" not in page
+        assert 'href="/assets/styles.css"' in page
+    for path, mime in (
+        ("/assets/styles.css", "text/css"),
+        ("/assets/api.js", "javascript"),
+        ("/assets/login.js", "javascript"),
+        ("/assets/dashboard.js", "javascript"),
+        ("/assets/demo/ferry.svg", "image/svg+xml"),
+    ):
+        asset = client.get(path)
+        assert asset.status_code == 200 and mime in asset.headers["content-type"]
+        assert asset.headers["cache-control"] == "no-store"
+    assert client.get("/assets/.env").status_code == 404
+    assert client.get("/assets/../dashboard.py").status_code == 404
 
 
 def test_json_log_formatter():

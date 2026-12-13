@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540">
+<title>Synthetic illustration of a community library</title>
+<rect width="960" height="540" fill="#ede6d7"/><rect x="90" y="60" width="780" height="420" rx="18" fill="#17352e"/>
+<rect x="120" y="90" width="720" height="360" rx="7" fill="#f4f5ef"/>
+<g fill="#487e78"><rect x="158" y="130" width="60" height="126" rx="4"/><rect x="236" y="157" width="44" height="99" rx="4"/><rect x="298" y="117" width="56" height="139" rx="4"/><rect x="622" y="122" width="58" height="134" rx="4"/><rect x="701" y="146" width="59" height="110" rx="4"/></g>
+<g fill="#d6a55c"><rect x="370" y="145" width="59" height="111" rx="4"/><rect x="449" y="125" width="53" height="131" rx="4"/><rect x="518" y="164" width="74" height="92" rx="4"/></g>
+<path d="M135 268h690M135 420h690" stroke="#17352e" stroke-width="12"/>
+<path d="M256 325q105-49 220 9v108q-110-54-220-17zm220 9q111-58 220-9v100q-109-37-220 17" fill="#fffaf0" stroke="#146b58" stroke-width="6"/>
+<path d="M476 335v108m-184-89 144 13m-144 17 144 13m80-30 144-13m-144 43 144-13" stroke="#a6bda7" stroke-width="4" fill="none"/>
+</svg>
