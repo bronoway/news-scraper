@@ -145,6 +145,7 @@ def test_frontend_assets_are_served_under_same_origin_csp(tmp_path):
         ("/assets/api.js", "javascript"),
         ("/assets/login.js", "javascript"),
         ("/assets/dashboard.js", "javascript"),
+        ("/assets/live.mjs", "javascript"),
         ("/assets/demo/ferry.svg", "image/svg+xml"),
     ):
         asset = client.get(path)

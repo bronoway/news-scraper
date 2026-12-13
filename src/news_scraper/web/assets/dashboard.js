@@ -1,11 +1,14 @@
 import {request, query, ApiError} from './api.js';
+import {observeArticles, markArticle, slot, updateArticleView, replaceIfChanged} from './live.mjs';
 
 const view = document.getElementById('view');
 const banner = document.getElementById('banner');
 const connection = document.getElementById('connection');
 const stamp = document.getElementById('stamp');
+const announcement = document.getElementById('live-announcement');
 const state = {
   user: null, route: null, controller: null, loaded: null, pending: 0, retrying: false,
+  context: null, observation: null,
   filters: {q: '', source: '', status: 'extracted', offset: 0, limit: 10}
 };
 const adminViews = new Set(['health', 'failures']);
@@ -81,7 +84,7 @@ function details(entries) {
   return node;
 }
 function setConnection(text, kind) {
-  connection.textContent = text;
+  if (connection.textContent !== text) connection.textContent = text;
   connection.dataset.state = kind;
 }
 function showMessage(message, kind = 'error') {
@@ -122,7 +125,7 @@ function articleRow(article) {
   const copy = group('div', 'article-copy', articleMeta(article),
     el('h3', null, article.title || 'Untitled article'),
     el('p', 'muted', article.excerpt || 'No excerpt available.'));
-  return group('article', 'card article-row', articleImage(article), copy, link('Read excerpt', href));
+  return markArticle(group('article', 'card article-row', articleImage(article), copy, link('Read excerpt', href)), article, 'row');
 }
 function articleFeature(article) {
   const copy = group('div', 'feature-copy',
@@ -130,7 +133,7 @@ function articleFeature(article) {
     el('h2', null, article.title || 'Untitled article'),
     el('p', 'muted', article.excerpt || 'No excerpt available.'),
     link('Read excerpt', '#article/' + article.id, 'button primary'));
-  return group('article', 'card feature', articleImage(article), copy);
+  return slot(markArticle(group('article', 'card feature', articleImage(article), copy), article, 'feature'), 'feature');
 }
 function route() {
   const hash = location.hash.slice(1) || 'overview';
@@ -152,17 +155,25 @@ function setUser(user) {
   document.getElementById('account-name').textContent = user.username + ' · ' + (admin ? 'Admin' : 'Viewer');
   document.getElementById('context').textContent = 'News Desk / ' + (admin ? 'Admin' : 'Viewer');
 }
+async function newestArticleId(signal) {
+  const latest = await request('/articles?limit=1', {signal});
+  return latest.items[0]?.id ?? 0;
+}
 async function overview(signal) {
+  const newestId = await newestArticleId(signal);
   const result = await request('/articles?status=extracted&limit=5', {signal});
   const items = result.items;
-  const content = [pageHeading('Your news overview', 'Browse the latest collected articles.')];
-  if (items.some(a => a.source === 'demo-wire')) content.push(notice('Demo Wire stories and illustrations are fictional.'));
-  if (!items.length) return [...content, empty('No articles collected yet', 'The feed will appear after the first successful collection.')];
-  content.push(articleFeature(items[0]),
-    group('div', 'section-row', el('h2', null, 'Latest articles'), link('View article feed', '#articles')),
-    group('div', 'article-list', ...items.slice(1).map(articleRow)),
-    el('p', 'small muted', result.total + ' extracted articles · Newest collected first'));
-  return content;
+  const content = [slot(pageHeading('Your news overview', 'Browse the latest collected articles.'), 'heading')];
+  if (items.some(a => a.source === 'demo-wire')) content.push(slot(notice('Demo Wire stories and illustrations are fictional.'), 'notice'));
+  if (!items.length) {
+    content.push(slot(empty('No articles collected yet', 'The feed will appear after the first successful collection.'), 'empty'));
+  } else {
+    content.push(articleFeature(items[0]),
+      slot(group('div', 'section-row', el('h2', null, 'Latest articles'), link('View article feed', '#articles')), 'list-heading'),
+      slot(group('div', 'article-list', ...items.slice(1).map(articleRow)), 'articles'),
+      slot(el('p', 'small muted', result.total + ' extracted articles · Newest collected first'), 'total'));
+  }
+  return {content, items, newestId, firstPage: true};
 }
 function selectField(name, options, value) {
   const field = el('select');
@@ -176,11 +187,12 @@ function selectField(name, options, value) {
 }
 async function feed(signal) {
   const params = {...state.filters};
+  const newestId = await newestArticleId(signal);
   const [sources, result] = await Promise.all([
     request('/sources', {signal}), request(query('/articles', params), {signal})
   ]);
-  const content = [pageHeading('Article feed', 'Search, filter and browse collected articles.')];
-  if (sources.some(s => s.slug === 'demo-wire')) content.push(notice('Synthetic stories are labelled and are not real reporting.'));
+  const content = [slot(pageHeading('Article feed', 'Search, filter and browse collected articles.'), 'heading')];
+  if (sources.some(s => s.slug === 'demo-wire')) content.push(slot(notice('Synthetic stories are labelled and are not real reporting.'), 'notice'));
   const search = el('input');
   search.type = 'search';
   search.maxLength = 200;
@@ -196,30 +208,30 @@ async function feed(signal) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     Object.assign(state.filters, {q: search.value.trim(), source: source.field.value, status: filter.field.value, offset: 0});
-    loadView({force: true});
+    loadView({force: true, reset: true});
   });
-  content.push(form);
+  content.push(slot(form, 'filters'));
   if (!result.items.length) {
-    content.push(empty('No matching articles', 'Try changing or clearing the filters.',
+    content.push(slot(empty('No matching articles', 'Try changing or clearing the filters.',
       button('Clear filters', () => {
         Object.assign(state.filters, {q: '', source: '', status: '', offset: 0});
-        loadView({force: true});
-      })));
+        loadView({force: true, reset: true});
+      })), 'empty'));
   } else {
-    content.push(group('div', 'section-row', el('p', 'small muted',
-      result.total + ' matching articles · Newest collected first')),
-      group('div', 'article-list', ...result.items.map(articleRow)));
+    content.push(slot(group('div', 'section-row', el('p', 'small muted',
+      result.total + ' matching articles · Newest collected first')), 'total'),
+      slot(group('div', 'article-list', ...result.items.map(articleRow)), 'articles'));
   }
   const previous = button('Previous', () => {
     state.filters.offset = Math.max(0, params.offset - params.limit);
-    loadView({force: true});
+    loadView({force: true, reset: true});
   });
   previous.disabled = params.offset === 0;
-  const next = button('Next', () => { state.filters.offset = params.offset + params.limit; loadView({force: true}); });
+  const next = button('Next', () => { state.filters.offset = params.offset + params.limit; loadView({force: true, reset: true}); });
   next.disabled = params.offset + params.limit >= result.total;
-  content.push(group('div', 'pagination', previous,
-    el('p', 'small muted', 'Page ' + (Math.floor(params.offset / params.limit) + 1) + ' of ' + Math.max(1, Math.ceil(result.total / params.limit))), next));
-  return content;
+  content.push(slot(group('div', 'pagination', previous,
+    el('p', 'small muted', 'Page ' + (Math.floor(params.offset / params.limit) + 1) + ' of ' + Math.max(1, Math.ceil(result.total / params.limit))), next), 'pagination'));
+  return {content, items: result.items, newestId, firstPage: params.offset === 0};
 }
 async function article(id, signal) {
   const a = await request('/articles/' + id, {signal});
@@ -317,11 +329,35 @@ async function failures(signal) {
     cards.length ? group('div', 'failure-list', ...cards) : empty('No failures recorded', 'No failed stages were returned by the API.'),
     link('Back to system health', '#health', 'button secondary')];
 }
-async function loadView({force = false} = {}) {
+function viewContext(current, user) {
+  return JSON.stringify([current.key, user.username, user.role,
+    current.name === 'articles' ? state.filters : null]);
+}
+function preserveReadingPosition(update) {
+  // Use the first visible retained article as a scroll anchor when items arrive above it.
+  const scroll = window.scrollY;
+  const visible = scroll > 0 ? [...view.querySelectorAll('[data-article-id]')]
+    .map(node => ({node, rect: node.getBoundingClientRect()}))
+    .filter(({rect}) => rect.bottom > 0 && rect.top < window.innerHeight) : [];
+  update();
+  const anchor = visible.find(({node}) => node.isConnected);
+  if (anchor) {
+    const shift = anchor.node.getBoundingClientRect().top - anchor.rect.top;
+    if (Math.abs(shift) > 1) window.scrollBy(0, shift);
+  } else if (scroll > 0 && Math.abs(window.scrollY - scroll) > 1) {
+    window.scrollTo(0, scroll);
+  }
+}
+async function loadView({force = false, reset = false} = {}) {
   const current = route();
   const changed = current.key !== state.route?.key;
-  if (!force && !changed && (state.pending || state.retrying || view.contains(document.activeElement))) return;
-  if (changed) state.loaded = null;
+  if (!force && !changed && (document.hidden || !navigator.onLine || state.pending ||
+      state.retrying || view.contains(document.activeElement))) return;
+  if (changed || reset) {
+    state.loaded = state.context = null;
+    state.observation = null;
+    announcement.textContent = '';
+  }
   state.route = current;
   updateNavigation(current);
   state.controller?.abort();
@@ -334,26 +370,53 @@ async function loadView({force = false} = {}) {
       group('div', 'skeleton-card', el('span'), el('span'), el('span')));
   }
   try {
+    if (!navigator.onLine) throw new Error('Offline');
     const user = await request('/auth/me', {signal: controller.signal});
+    if (state.controller !== controller) return;
+    // Never retain a previous account's data after an account or role change.
+    if (state.user && (user.role !== state.user.role || user.username !== state.user.username)) {
+      state.loaded = state.context = null;
+      state.observation = null;
+      announcement.textContent = '';
+      view.replaceChildren(pageHeading('Loading workspace', 'Updating access…'));
+    }
     setUser(user);
-    let content;
+    const context = viewContext(current, user);
+    let result;
     if (adminViews.has(current.name) && user.role !== 'admin') {
-      content = [pageHeading('Access denied', 'This page is restricted to administrators.'), link('Return to overview', '#overview')];
+      result = [pageHeading('Access denied', 'This page is restricted to administrators.'), link('Return to overview', '#overview')];
     } else {
       const handlers = {overview, articles: feed, sources: sourceList, health, failures};
-      const handler = handlers[current.name];
-      content = current.name === 'article' ? await article(current.id, controller.signal) :
+      const handler = Object.hasOwn(handlers, current.name) ? handlers[current.name] : null;
+      result = current.name === 'article' ? await article(current.id, controller.signal) :
         handler ? await handler(controller.signal) : [pageHeading('Page not found', 'Use the workspace navigation.'), link('Return to overview', '#overview')];
     }
-    if (state.controller !== controller) return;
-    view.replaceChildren(...content);
+    if (state.controller !== controller || controller.signal.aborted) return;
+    const sameContext = state.context === context && state.loaded !== null;
+    if (Array.isArray(result)) {
+      if (sameContext) replaceIfChanged(view, result);
+      else view.replaceChildren(...result);
+      state.observation = null;
+      announcement.textContent = '';
+    } else {
+      const {snapshot, arrivals} = observeArticles(state.observation, context, result.newestId, result.items, result.firstPage);
+      if (sameContext) {
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        preserveReadingPosition(() => updateArticleView(view, result.content, arrivals, reducedMotion));
+      } else {
+        view.replaceChildren(...result.content);
+      }
+      state.observation = snapshot;
+      announcement.textContent = arrivals.size ? arrivals.size + (arrivals.size === 1 ? ' new article collected' : ' new articles collected') : '';
+    }
     if (changed) document.getElementById('main-content').focus({preventScroll: true});
     banner.hidden = true;
     state.loaded = current.key;
+    state.context = context;
     setConnection('Connected', 'online');
     stamp.textContent = 'Last updated: ' + utc(new Date().toISOString());
   } catch (error) {
-    if (state.controller !== controller || error.status === 401) return;
+    if (state.controller !== controller || error.status === 401 || controller.signal.reason === 'offline') return;
     const message = !navigator.onLine ? 'Offline. Reconnect and try again.' :
       controller.signal.reason === 'timeout' ? 'Request timed out. Try again.' : 'Could not load data: ' + (error.message || 'Request failed');
     setConnection(navigator.onLine ? 'Connection error' : 'Offline', 'error');
@@ -379,7 +442,14 @@ document.getElementById('logout').addEventListener('click', async () => {
   }
 });
 window.addEventListener('hashchange', () => loadView({force: true}));
-window.addEventListener('offline', () => { setConnection('Offline', 'offline'); showError('Offline. Showing last loaded content if available.'); });
+window.addEventListener('offline', () => {
+  state.controller?.abort('offline');
+  setConnection('Offline', 'offline');
+  showError('Offline. Showing last loaded content if available.');
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && navigator.onLine && !state.pending && !state.retrying) loadView({force: true});
+});
 window.addEventListener('online', () => loadView({force: true}));
 loadView({force: true});
 setInterval(() => loadView(), 30000);

@@ -159,3 +159,17 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .detail dl, .health-card dl, .source-card dl, .failure-card dl { grid-template-columns: minmax(80px, .4fr) minmax(0, 1fr); }
   .login-area { padding: 16px; }
 }
+
+/* A single entrance animation for newly collected articles only. */
+.live-announcement { color: var(--accent); font-size: .85rem; font-weight: 600; }
+.live-announcement:not(:empty) { margin-bottom: 12px; }
+.connection { transition: background-color 200ms ease-out, color 200ms ease-out; }
+.article-arrival { animation: article-arrival 200ms ease-out both; }
+@keyframes article-arrival {
+  from { opacity: .35; transform: translateY(7px); box-shadow: 0 0 0 2px var(--accent); }
+  to { opacity: 1; transform: translateY(0); box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .article-arrival { animation: none; }
+  .connection { transition: none; }
+}

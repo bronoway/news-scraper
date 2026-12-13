@@ -121,7 +121,15 @@ Sign in using the account created above. The authenticated dashboard is at
 `/docs` in the default development configuration. The viewer can browse the overview,
 article feed, detail and sources. Admin accounts additionally see statistics,
 source health and failures with eligible retry controls. The UI refreshes every
-30 seconds when not interacting with a control. UTC timestamps are labelled;
+30 seconds while visible and online, unless a request is pending, a retry is
+running, or the user is interacting with the content. Returning to a visible
+tab or reconnecting triggers a refresh. Articles are compared against the highest
+stored article ID from the previous successful request: only newly collected
+articles on the first page receive a 200 ms entry animation. Navigation, filter
+changes, and pagination establish a fresh baseline without animations. Unchanged
+article rows remain in place and reading position is preserved when possible.
+The live announcement reports actual new articles, and reduced-motion preferences
+disable entry animations. UTC timestamps are labelled;
 scheduler run timing is not yet exposed.
 
 ### Frontend development
@@ -337,10 +345,12 @@ rate-limiting design.
 uv sync --locked --extra dev
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
+node --test tests/test_live_updates.mjs
 uv build --no-sources
 ```
 
-The tests use synthetic publishers, temporary SQLite databases and FastAPI's
+The JavaScript tests use Node.js 22+ (development/CI only; no frontend runtime build is needed).
+The Python tests use synthetic publishers, temporary SQLite databases and FastAPI's
 test client. GitHub Actions runs lint, tests, package build, container build,
 Compose and Caddy validation, migration and runtime smoke checks. CI does not
 automatically deploy a live server.
