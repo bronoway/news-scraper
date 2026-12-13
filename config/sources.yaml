@@ -7,7 +7,7 @@ sources:
     enabled: true
     endpoints:
       - type: rss
-        url: https://www.theguardian.com/international/rss   # verify it opens as XML in your browser
+        url: https://www.theguardian.com/world/rss   # verify it opens as XML in your browser
         schedule: "0 * * * *"
     access:
       respect_robots: true
