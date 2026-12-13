@@ -74,32 +74,34 @@ cd news-scraper
 uv sync --locked --extra dev
 ```
 
-For a fresh local setup, copy the example environment file without overwriting an
-existing configuration. On Linux/macOS:
+For the synthetic portfolio demo, copy the demo environment template without
+overwriting an existing configuration. On Linux/macOS:
 
 ```bash
-cp .env.example .env
+test -e .env.demo || cp .env.demo.example .env.demo
 ```
 
 On Windows PowerShell:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env.demo)) { Copy-Item .env.demo.example .env.demo }
 ```
 
-The example uses loopback HTTP for local development. Do not expose it publicly.
-Set NEWS_CONTACT_URL to a real crawler contact before collecting from a real
-publisher. Application commands read the process environment; uv's
-`--env-file .env` option explicitly loads the file.
+The demo uses the separate `data/demo.db` database and `config/sources.demo.yaml`.
+It uses loopback HTTP for local development; do not expose it publicly. Application
+commands read the process environment; uv's `--env-file .env.demo` option loads
+the file. Check that you have no conflicting `NEWS_DATABASE_URL` or
+`NEWS_SOURCES_FILE` environment overrides before running the demo.
+Set NEWS_CONTACT_URL to a real crawler contact before collecting from a real publisher.
 
 ### Initialize the database and create an account
 
 For a new database:
 
 ```bash
-uv run --no-sync --env-file .env python -m news_scraper.cli migrate
-uv run --no-sync --env-file .env python -m news_scraper.cli db-status
-uv run --no-sync --env-file .env python -m news_scraper.cli create-user --username admin --role admin
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli migrate
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli db-status
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli create-user --username admin --role admin
 ```
 
 Choose a password of 15–128 characters at the hidden prompt. There is no default
@@ -110,7 +112,7 @@ before migrating. Stop all writers and back up existing data before schema chang
 ### Run the dashboard
 
 ```bash
-uv run --no-sync --env-file .env python -m news_scraper.cli serve
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli serve
 ```
 
 Open [http://127.0.0.1:8000/login](http://127.0.0.1:8000/login).
@@ -118,29 +120,45 @@ Sign in using the account created above. The authenticated dashboard is at
 `/`, and interactive API documentation is available to administrators at
 `/docs` in the default development configuration.
 
-## Collecting articles
+## Collecting synthetic articles
 
-The default source in [config/sources.yaml](config/sources.yaml) is The Guardian
-world RSS feed (`guardian-world`), scheduled hourly in UTC. Configure another
-publisher by adding a unique source ID, homepage, language, RSS or sitemap
-endpoint, UTC cron expression and allowed domains. Set access delays and
-validation thresholds to suit that publisher. The default source uses a
-five-second minimum request interval, one concurrent fetcher and a minimum
-body length of 300 characters.
+Demo Wire is a fictional publisher that generates five hourly editions of
+synthetic articles. It uses stable URLs, publication timestamps and article
+content, even after a restart on the same port. Each UTC hour adds one new
+edition to the rolling five-article feed. Older editions remain accessible on
+the local publisher. Articles collected while it was running stay in the demo
+database; editions that fall out of the feed before collection are not backfilled.
+The stories are clearly labelled fictional and should not be presented as news.
 
-With the embedded scheduler disabled (the default local setting), run a limited
-collection and inspect the results:
+In a separate terminal, start the loopback-only publisher and leave it running:
 
 ```bash
-uv run --no-sync --env-file .env python -m news_scraper.cli run-once --source guardian-world --limit 5
-uv run --no-sync --env-file .env python -m news_scraper.cli show-articles --source guardian-world
-uv run --no-sync --env-file .env python -m news_scraper.cli health --source guardian-world
+uv run --no-sync python scripts/demo_publisher.py
 ```
 
-Start standalone scheduled collection when needed:
+Its RSS feed is available at http://127.0.0.1:8765/feed.xml. The demo configuration
+keeps the five-second request delay, one concurrent fetcher and robots.txt checks.
+
+With the API stopped and `NEWS_EMBEDDED_SCHEDULER=false` in `.env.demo`, collect
+and inspect five articles in another terminal:
 
 ```bash
-uv run --no-sync --env-file .env python -m news_scraper.cli start-scheduler
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source demo-wire --limit 5
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli show-articles --source demo-wire
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli health --source demo-wire
+```
+
+Repeat `run-once` within the same UTC hour to verify that existing URLs are
+skipped. If an hour boundary passes between runs, one new edition may be collected.
+For live collection and dashboard access, set `NEWS_EMBEDDED_SCHEDULER=true`
+in `.env.demo` and start the API again. The scheduler runs hourly (UTC) with its
+configured jitter. Keep the publisher running while the API collects.
+
+Alternatively, with the API stopped and the embedded scheduler disabled, start
+standalone scheduled collection when needed:
+
+```bash
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli start-scheduler
 ```
 
 Use Ctrl+C to stop it. For concurrent dashboard access and scheduled collection
@@ -149,6 +167,13 @@ API instead of launching the standalone scheduler. Do not run standalone
 collection commands against the same database while the embedded scheduler
 is active. Restart the application after modifying source configuration for
 embedded collection.
+
+### Real publishers
+
+The Guardian source (`guardian-world`) is retained in [config/sources.yaml](config/sources.yaml)
+but disabled by default. Enable a real source only after confirming permission
+to collect, retain and display its content, and configure a real crawler contact.
+Use the original `.env.example` template for separate non-demo settings.
 
 ### CLI reference
 
@@ -267,6 +292,11 @@ Caddy publishes ports 80 and 443 and manages HTTPS certificates; the app
 port is not published. SQLite and certificate data use persistent named
 volumes.
 
+The default real-publisher configuration is disabled; production requires at
+least one explicitly enabled, approved source. The loopback demo publisher and
+its separate environment file are for local development only. Do not expose the
+publisher directly or assume the local demo configuration works inside Docker.
+
 On a configured deployment host, copy .env.production.example to
 .env.production and replace the domain and crawler-contact placeholders.
 Point the domain to the host, allow ports 80 and 443, and follow the
@@ -298,7 +328,9 @@ automatically deploy a live server.
 ```text
 news-scraper/
 ├── README.md
-├── config/sources.yaml
+├── config/
+│   ├── sources.yaml
+│   └── sources.demo.yaml
 ├── docs/
 │   ├── authentication.md
 │   ├── database.md
@@ -321,9 +353,11 @@ news-scraper/
 │   ├── logging_config.py
 │   ├── scheduler.py
 │   └── settings.py
+├── scripts/demo_publisher.py
 ├── tests/
 ├── .github/workflows/ci.yml
 ├── .env.example
+├── .env.demo.example
 ├── .env.production.example
 ├── alembic.ini
 ├── Dockerfile

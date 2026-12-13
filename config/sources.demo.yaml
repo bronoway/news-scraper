@@ -1,0 +1,22 @@
+sources:
+  - id: demo-wire
+    name: Demo Wire (synthetic)
+    homepage_url: http://127.0.0.1:8765
+    language: en
+    enabled: true
+    endpoints:
+      - type: rss
+        url: http://127.0.0.1:8765/feed.xml
+        schedule: "0 * * * *"
+    access:
+      respect_robots: true
+      min_delay_seconds: 5
+      max_concurrency: 1
+      allowed_domains:
+        - 127.0.0.1
+    extraction:
+      primary: trafilatura
+    validation:
+      min_body_chars: 300
+      require_title: true
+      require_body: true

@@ -4,7 +4,7 @@ sources:
     homepage_url: https://www.theguardian.com
     language: en
     country: GB
-    enabled: true
+    enabled: false  # Enable only after confirming permission to collect and retain articles.
     endpoints:
       - type: rss
         url: https://www.theguardian.com/world/rss
