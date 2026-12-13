@@ -28,7 +28,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from news_scraper.auth import Auth, COOKIE_NAME, LoginRequest, session_cookie
 from news_scraper.dashboard import DASHBOARD_HTML, LOGIN_HTML
-from news_scraper.db.models import Article, ExtractionRun, Source, User
+from news_scraper.db.models import Article, ExtractionRun, Source, User, utcnow
 from news_scraper.pipeline.health import Rate, SourceHealth, compute_health
 from news_scraper.pipeline.retry import retry_article
 from news_scraper.scheduler import SourceRunner, build_scheduler
@@ -76,11 +76,22 @@ def _health(h: SourceHealth) -> dict:
     }
 
 
-def _article_summary(a: Article, slug: str) -> dict:
-    return {"id": a.id, "source": slug, "title": a.title, "status": a.status, "failure_reason": a.failure_reason,
+def _excerpt(body: str | None) -> str | None:
+    excerpt = " ".join((body or "").split())
+    if len(excerpt) > 200:
+        excerpt = excerpt[:199].rstrip() + "…"
+    return excerpt or None
+
+
+def _article_summary(a: Article, slug: str, *, admin: bool) -> dict:
+    result = {"id": a.id, "source": slug, "title": a.title, "status": a.status,
             "needs_review": a.needs_review, "published_at": a.published_at, "discovered_at": a.discovered_at,
             "retrieved_at": a.retrieved_at, "body_char_count": a.body_char_count,
-            "source_url": a.source_url, "canonical_url": a.canonical_url}
+            "source_url": a.source_url, "canonical_url": a.canonical_url,
+            "excerpt": _excerpt(a.body_text), "lead_image_url": a.lead_image_url}
+    if admin:
+        result["failure_reason"] = a.failure_reason
+    return result
 
 
 def create_app(engine: Engine, settings: Settings,
@@ -246,19 +257,22 @@ def create_app(engine: Engine, settings: Settings,
                                                      'href="/openapi.json" hidden>/openapi.json</a>')
         return HTMLResponse(dashboard_html)
 
-    @app.get("/sources", dependencies=[Depends(current_user)])
-    def list_sources(days: int = Query(7, ge=1, le=90)) -> list[dict]:
+    @app.get("/sources")
+    def list_sources(days: int = Query(7, ge=1, le=90), user: User = Depends(current_user)) -> list[dict]:
         with Session(engine) as s:
             out = []
             for src in s.exec(select(Source).order_by(Source.slug)).all():
-                counts = dict(s.exec(select(Article.status, func.count()).where(Article.source_id == src.id)
-                                     .group_by(Article.status)).all())
-                out.append({"slug": src.slug, "name": src.name, "homepage_url": src.homepage_url,
-                            "is_active": src.is_active, "articles_by_status": counts,
-                            "health": _health(compute_health(s, src.slug, days=days))})
+                source = {"slug": src.slug, "name": src.name, "homepage_url": src.homepage_url,
+                          "is_active": src.is_active}
+                if user.role == "admin":
+                    source["articles_by_status"] = dict(s.exec(
+                        select(Article.status, func.count()).where(Article.source_id == src.id)
+                        .group_by(Article.status)).all())
+                    source["health"] = _health(compute_health(s, src.slug, days=days))
+                out.append(source)
             return out
 
-    @app.get("/sources/{slug}/health", dependencies=[Depends(current_user)])
+    @app.get("/sources/{slug}/health", dependencies=[Depends(admin_user)])
     def source_health(slug: str, days: int = Query(7, ge=1, le=90)) -> dict:
         with Session(engine) as s:
             h = compute_health(s, slug, days=days)
@@ -266,33 +280,54 @@ def create_app(engine: Engine, settings: Settings,
             raise HTTPException(404, f"Unknown source {slug!r} (has it been run yet?)")
         return _health(h)
 
-    @app.get("/articles", dependencies=[Depends(current_user)])
+    @app.get("/stats/summary", dependencies=[Depends(admin_user)])
+    def stats_summary() -> dict:
+        now = utcnow()
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        with Session(engine) as s:
+            counts = dict(s.exec(select(Article.status, func.count()).group_by(Article.status)).all())
+            extracted_today = s.exec(select(func.count()).select_from(Article).where(
+                Article.status == "extracted", Article.retrieved_at >= midnight, Article.retrieved_at <= now)).one()
+            sources = s.exec(select(func.count()).select_from(Source)).one()
+            active_sources_count = s.exec(select(func.count()).select_from(Source).where(Source.is_active)).one()
+            failures = s.exec(select(func.count()).select_from(ExtractionRun).where(
+                ExtractionRun.status == "failed")).one()
+        return {"generated_at": now, "articles_total": sum(counts.values()), "articles_by_status": counts,
+                "articles_extracted_today": extracted_today, "sources_total": sources,
+                "sources_active": active_sources_count, "failed_stage_events": failures}
+
+    @app.get("/articles")
     def list_articles(source: str | None = None, status: str | None = None,
-                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> dict:
+                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                      q: str | None = Query(None, max_length=200), user: User = Depends(current_user)) -> dict:
         with Session(engine) as s:
             stmt = select(Article, Source.slug).join(Source, Source.id == Article.source_id)
             if source:
                 stmt = stmt.where(Source.slug == source)
             if status:
                 stmt = stmt.where(Article.status == status)
+            if q and q.strip():
+                stmt = stmt.where(col(Article.title).icontains(q.strip(), autoescape=True))
             total = s.exec(select(func.count()).select_from(stmt.subquery())).one()
             rows = s.exec(stmt.order_by(col(Article.id).desc()).limit(limit).offset(offset)).all()
             return {"total": total, "limit": limit, "offset": offset,
-                    "items": [_article_summary(a, slug) for a, slug in rows]}
+                    "items": [_article_summary(a, slug, admin=user.role == "admin") for a, slug in rows]}
 
-    @app.get("/articles/{article_id}", dependencies=[Depends(current_user)])
-    def get_article(article_id: int, include_body: bool = False) -> dict:
-        """Full article text is only returned with ?include_body=true (it is the publisher's content: keep it private)."""
+    @app.get("/articles/{article_id}")
+    def get_article(article_id: int, include_body: bool = False, user: User = Depends(current_user)) -> dict:
+        """Only administrators may request the stored full article text."""
+        if include_body and user.role != "admin":
+            raise HTTPException(403, "Administrator access required")
         with Session(engine) as s:
             row = s.exec(select(Article, Source.slug).join(Source, Source.id == Article.source_id)
                          .where(Article.id == article_id)).first()
             if row is None:
                 raise HTTPException(404, f"Article {article_id} not found")
             a, slug = row
-            article_details = _article_summary(a, slug)
+            article_details = _article_summary(a, slug, admin=user.role == "admin")
             article_details.update({
                 "authors": json.loads(a.authors_json or "[]"), "language": a.language,
-                "lead_image_url": a.lead_image_url, "content_hash": a.content_hash,
+                "content_hash": a.content_hash,
                 "extraction_confidence": a.extraction_confidence, "extraction_method": a.extraction_method,
                 "published_at_missing": a.published_at_missing, "canonical_missing": a.canonical_missing,
                 "discovered_via": a.discovered_via
@@ -301,7 +336,7 @@ def create_app(engine: Engine, settings: Settings,
                 article_details["body_text"] = a.body_text
             return article_details
 
-    @app.get("/failures", dependencies=[Depends(current_user)])
+    @app.get("/failures", dependencies=[Depends(admin_user)])
     def list_failures(source: str | None = None, limit: int = Query(50, ge=1, le=200)) -> list[dict]:
         """Most recent failed pipeline stages (fetch, extract, validate, discovery), newest first."""
         with Session(engine) as s:

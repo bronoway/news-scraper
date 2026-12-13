@@ -31,7 +31,7 @@ def login(client, username="admin", password=PASSWORD):
 
 
 @pytest.mark.parametrize("path", ["/sources", "/sources/x/health", "/articles", "/articles/1",
-                                  "/failures", "/auth/me", "/docs", "/redoc", "/openapi.json"])
+                                  "/failures", "/stats/summary", "/auth/me", "/docs", "/redoc", "/openapi.json"])
 def test_unauthenticated_reads(auth_api, path):
     client, _, _ = auth_api
     assert client.get(path).status_code == 401
@@ -133,9 +133,9 @@ def test_viewer_permissions(auth_api):
     assert login(client, "reader").status_code == 200
     assert client.get("/sources").status_code == 200
     assert client.get("/articles").status_code == 200
-    assert client.get("/failures").status_code == 200
     assert client.post("/articles/1/retry").status_code == 403
-    for path in ("/docs", "/redoc", "/openapi.json"):
+    for path in ("/failures", "/sources/x/health", "/stats/summary", "/articles/1?include_body=true",
+                 "/docs", "/redoc", "/openapi.json"):
         assert client.get(path).status_code == 403
 
 

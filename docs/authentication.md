@@ -1,8 +1,9 @@
 # Authentication
 
 The dashboard and inspection API require a valid session. Administrators can retry
-articles and access API documentation; viewers can read articles, source status
-and operational failures. User accounts are managed by someone with server access,
+articles, request stored full article text, and access source health, statistics,
+operational failures and API documentation. Viewers can read basic source metadata
+and article excerpts. User accounts are managed by someone with server access,
 not through a public registration endpoint.
 
 ## Local setup

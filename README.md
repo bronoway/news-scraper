@@ -202,8 +202,9 @@ for the exact Compose overrides and proxy setup.
 Passwords are hashed with Argon2id. Random session tokens are issued in
 HttpOnly, SameSite=Strict cookies (Secure in production); their hashes and
 expiry times are stored in SQLite. Logout revokes the session. There is no
-public registration. Administrators can retry failed articles and access API
-documentation; viewers can read source and article data.
+public registration. Administrators can inspect source health, statistics and
+failures, request full stored article text, retry failed articles and access API
+documentation. Viewers can read basic source metadata and article excerpts.
 
 | Method | Endpoint | Access |
 |---|---|---|
@@ -213,11 +214,12 @@ documentation; viewers can read source and article data.
 | POST | /auth/logout | Authenticated |
 | GET | /auth/me | Authenticated |
 | GET | / | Authenticated dashboard |
-| GET | /sources | Authenticated |
-| GET | /sources/{slug}/health | Authenticated |
-| GET | /articles | Authenticated, filterable and paginated |
-| GET | /articles/{article_id} | Authenticated; include_body=true includes stored text |
-| GET | /failures | Authenticated |
+| GET | /sources | Authenticated; health and status counts are admin-only |
+| GET | /sources/{slug}/health | Administrator |
+| GET | /articles | Authenticated; source, status, q (headline search), limit, offset |
+| GET | /articles/{article_id} | Authenticated; include_body=true is administrator-only |
+| GET | /stats/summary | Administrator; stored article and source counts, failed stage events |
+| GET | /failures | Administrator |
 | POST | /articles/{article_id}/retry | Administrator |
 | GET | /openapi.json | Administrator |
 | GET | /docs, /redoc | Administrator, when enabled |
@@ -226,6 +228,19 @@ POST requests must include the configured Origin header (browser requests
 provide it automatically). Invalid sessions return 401; unauthorized roles or
 origins return 403. See the [authentication guide](docs/authentication.md)
 for account provisioning, cookie handling and additional details.
+
+Article list and detail responses include `excerpt` (up to 200 characters,
+including any ellipsis; null if no text exists) and `lead_image_url` (nullable,
+untrusted stored metadata). The frontend must not load arbitrary publisher images;
+the existing content security policy is unchanged. `q` searches headlines with a
+case-insensitive literal substring, combined with existing filters and pagination.
+Article failure reasons are only returned to administrators.
+
+`/stats/summary` returns `generated_at` (UTC), `articles_total`,
+`articles_by_status`, `articles_extracted_today` (currently extracted rows
+retrieved since UTC midnight), `sources_total`, `sources_active` (stored source
+rows), and `failed_stage_events` (all-time failed pipeline stage events, not
+unique failed articles). Empty databases return zero counts and an empty status map.
 
 ## Database migrations
 

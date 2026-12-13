@@ -59,12 +59,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   <p class="sub" id="stamp">loading&hellip;</p>
   <button type="button" id="logout">Sign out</button>
   <div class="banner" id="banner"></div>
-  <h2>Sources &middot; last 7 days</h2>
+  <h2 id="sources-heading">Sources</h2>
   <div id="sources"></div>
-  <h2>Recent failures</h2>
-  <div id="failures"></div>
+  <section id="admin-failures" hidden>
+    <h2>Recent failures</h2>
+    <div id="failures"></div>
+  </section>
   <footer>Private access. Refreshes every 30 s. JSON: <a href="/sources">/sources</a>
-    &middot; <a href="/failures">/failures</a> &middot; <a id="docs-link" href="/docs" hidden>/docs</a></footer>
+    <span id="failures-link" hidden>&middot; <a href="/failures">/failures</a></span>
+    &middot; <a id="docs-link" href="/docs" hidden>/docs</a></footer>
 </main>
 <script>
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
@@ -96,9 +99,13 @@ function plain(label, value, note) {
 
 function renderSources(list) {
   const root = document.getElementById('sources'); root.replaceChildren();
-  if (!list.length) { root.append(el('div', 'empty', 'No sources yet. Run: python -m news_scraper.cli run-once --source <id>')); return; }
+  if (!list.length) { root.append(el('div', 'empty', 'No sources yet.')); return; }
   for (const s of list) {
     const h = s.health, row = el('div', 'source'), left = el('div');
+    if (!h) {
+      left.append(el('div', 'name', s.name), el('div', 'last', s.homepage_url));
+      row.append(left); root.append(row); continue;
+    }
     left.append(el('div', 'name', s.name), el('span', 'status ' + h.status, h.status.replace('_', ' ')));
     if (h.reasons.length) left.append(el('div', 'reasons', h.reasons.join('; ')));
     left.append(el('div', 'last', 'last valid article: ' + ago(h.last_success_at) +
@@ -144,16 +151,18 @@ document.getElementById('logout').addEventListener('click', async () => {
     banner.style.display = 'block';
   }
 });
-authenticatedJson('/auth/me').then(user => {
-  document.getElementById('docs-link').hidden = user.role !== 'admin';
-}).catch(() => {});
-
 async function refresh() {
   const banner = document.getElementById('banner');
   try {
+    const user = await authenticatedJson('/auth/me');
+    const admin = user.role === 'admin';
+    document.getElementById('docs-link').hidden = !admin;
+    document.getElementById('admin-failures').hidden = !admin;
+    document.getElementById('failures-link').hidden = !admin;
+    document.getElementById('sources-heading').textContent = admin ? 'Sources · last 7 days' : 'Sources';
     const [sources, failures] = await Promise.all([
       authenticatedJson('/sources'),
-      authenticatedJson('/failures?limit=15')]);
+      admin ? authenticatedJson('/failures?limit=15') : Promise.resolve([])]);
     renderSources(sources); renderFailures(failures);
     banner.style.display = 'none';
     document.getElementById('stamp').textContent = 'refreshed ' + new Date().toLocaleTimeString() + ' (your local time)';
