@@ -11,12 +11,16 @@ from news_scraper.discovery.normalize import normalize_url
 class DiscoveredUrl:
     url: str
     title: str | None
-    published_at: datetime | None  # from the feed; used only as a fallback date
-    via: str = "rss"
+    published_at: datetime | None  # from the feed/sitemap; used only as a fallback date
+    via: str = "rss"  # rss | sitemap
 
 
 def parse_feed(content: bytes) -> list[DiscoveredUrl]:
     feed = feedparser.parse(content)
+    # feedparser never raises on garbage. A real feed always reports a version (e.g. 'rss20'), even with
+    # zero items; HTML error pages and empty bodies report none (checked against feedparser's actual output).
+    if not feed.get("version"):
+        raise ValueError(f"Not a valid feed: {feed.get('bozo_exception') or 'no feed version found'!r}")
     found: list[DiscoveredUrl] = []
     seen: set[str] = set()
     for entry in feed.entries:
