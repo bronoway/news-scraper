@@ -1,0 +1,338 @@
+# News Scraper
+
+News Scraper is a Python-based news article ingestion service. It discovers
+articles through RSS feeds and XML sitemaps, retrieves and extracts their content,
+validates and deduplicates records, and stores structured information in SQLite.
+It includes automated collection, an authenticated REST API and a browser-based
+dashboard for monitoring source health and extraction failures.
+
+## Features
+
+- RSS/Atom feeds, XML sitemaps, Google News sitemaps and sitemap indexes.
+- Configurable publishers, discovery schedules and article validation rules.
+- HTTP timeouts, bounded retries, allowed-domain checks and robots.txt-based
+  request spacing.
+- Article title, body, author, publication date, canonical URL and other metadata
+  extraction; compressed raw HTML stored in the database.
+- URL normalization and duplicate detection using URLs, canonical URLs and
+  normalized title/body content hashes.
+- Automatic collection through APScheduler, manual failed-article retry and
+  per-source extraction statistics.
+- Private dashboard and REST API with administrator and viewer access.
+- Versioned database migrations, structured logging and a runtime health endpoint.
+- Docker Compose deployment with HTTPS reverse proxy and GitHub Actions CI.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A[News publishers] --> B[RSS and sitemap discovery]
+    B --> C[Rate-limited HTTP fetching]
+    C --> D[Article extraction]
+    D --> E[Validation and deduplication]
+    E --> F[(SQLite database)]
+    F --> G[FastAPI]
+    G --> H[Authenticated dashboard]
+    I[APScheduler] --> B
+```
+
+The production API and scheduler share per-source runners, locks and HTTP
+clients in a single process. SQLite stores publisher configuration, articles,
+raw HTML, pipeline events, users and authentication sessions.
+
+## Technology stack
+
+| Area | Technology |
+|---|---|
+| Language | Python 3.11 or newer |
+| Discovery and retrieval | feedparser, lxml, HTTPX |
+| Content extraction | Trafilatura |
+| Configuration | Pydantic, PyYAML |
+| Database | SQLite, SQLModel, SQLAlchemy |
+| Migrations | Alembic |
+| Scheduling | APScheduler 3 |
+| API/server | FastAPI, Uvicorn |
+| Dashboard | HTML, CSS, JavaScript |
+| Authentication | pwdlib with Argon2id, server-side sessions |
+| Dependency management/build | uv, Hatchling |
+| Testing/linting | Pytest, Ruff |
+| Deployment/CI | Docker Compose, Caddy, GitHub Actions |
+
+## Getting started
+
+### Prerequisites
+
+- Git, Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+- Python 3.12 is used for CI and the production image.
+- Docker Engine with the Docker Compose plugin is needed only for container deployment.
+
+### Installation
+
+```bash
+git clone https://github.com/bronoway/news-scraper.git
+cd news-scraper
+uv sync --locked --extra dev
+```
+
+For a fresh local setup, copy the example environment file without overwriting an
+existing configuration. On Linux/macOS:
+
+```bash
+cp .env.example .env
+```
+
+On Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The example uses loopback HTTP for local development. Do not expose it publicly.
+Set NEWS_CONTACT_URL to a real crawler contact before collecting from a real
+publisher. Application commands read the process environment; uv's
+`--env-file .env` option explicitly loads the file.
+
+### Initialize the database and create an account
+
+For a new database:
+
+```bash
+uv run --no-sync --env-file .env python -m news_scraper.cli migrate
+uv run --no-sync --env-file .env python -m news_scraper.cli db-status
+uv run --no-sync --env-file .env python -m news_scraper.cli create-user --username admin --role admin
+```
+
+Choose a password of 15–128 characters at the hidden prompt. There is no default
+administrator account or password. If a database already exists from before
+Alembic was introduced, follow the [legacy database adoption instructions](docs/database.md)
+before migrating. Stop all writers and back up existing data before schema changes.
+
+### Run the dashboard
+
+```bash
+uv run --no-sync --env-file .env python -m news_scraper.cli serve
+```
+
+Open [http://127.0.0.1:8000/login](http://127.0.0.1:8000/login).
+Sign in using the account created above. The authenticated dashboard is at
+`/`, and interactive API documentation is available to administrators at
+`/docs` in the default development configuration.
+
+## Collecting articles
+
+The default source in [config/sources.yaml](config/sources.yaml) is The Guardian
+world RSS feed (`guardian-world`), scheduled hourly in UTC. Configure another
+publisher by adding a unique source ID, homepage, language, RSS or sitemap
+endpoint, UTC cron expression and allowed domains. Set access delays and
+validation thresholds to suit that publisher. The default source uses a
+five-second minimum request interval, one concurrent fetcher and a minimum
+body length of 300 characters.
+
+With the embedded scheduler disabled (the default local setting), run a limited
+collection and inspect the results:
+
+```bash
+uv run --no-sync --env-file .env python -m news_scraper.cli run-once --source guardian-world --limit 5
+uv run --no-sync --env-file .env python -m news_scraper.cli show-articles --source guardian-world
+uv run --no-sync --env-file .env python -m news_scraper.cli health --source guardian-world
+```
+
+Start standalone scheduled collection when needed:
+
+```bash
+uv run --no-sync --env-file .env python -m news_scraper.cli start-scheduler
+```
+
+Use Ctrl+C to stop it. For concurrent dashboard access and scheduled collection
+with shared rate-limiting state, set NEWS_EMBEDDED_SCHEDULER=true and restart the
+API instead of launching the standalone scheduler. Do not run standalone
+collection commands against the same database while the embedded scheduler
+is active. Restart the application after modifying source configuration for
+embedded collection.
+
+### CLI reference
+
+These subcommands are passed to `python -m news_scraper.cli` (run through uv,
+with the same environment file).
+
+| Subcommand | Purpose |
+|---|---|
+| `migrate`, `init-db` | Apply schema revisions |
+| `db-status` | Show installed and expected revisions |
+| `adopt-db` | Record the revision of a verified legacy database |
+| `run-once --source ID [--limit N]` | Run one collection; limit newly fetched articles |
+| `show-articles --source ID [--limit N]` | List articles; defaults to 20 |
+| `health --source ID [--days N]` | Source health; defaults to 7 days |
+| `start-scheduler [--run-now]` | Standalone scheduler; optionally start jobs immediately |
+| `create-user --username NAME --role admin\|viewer` | Provision an account with a password prompt |
+| `reset-password --username NAME` | Reset password and revoke the user's sessions |
+| `serve [--host HOST] [--port PORT]` | API/dashboard; defaults to 127.0.0.1:8000 |
+
+## Configuration
+
+| Environment variable | Application default | Purpose |
+|---|---|---|
+| NEWS_DATABASE_URL | sqlite:///data/news.db | SQLite database location |
+| NEWS_SOURCES_FILE | config/sources.yaml | Publisher configuration |
+| NEWS_USER_AGENT_NAME | NewsScraperMVP | Crawler user agent name |
+| NEWS_CONTACT_URL | https://example.com/contact | Placeholder; replace with a real contact |
+| NEWS_CONNECT_TIMEOUT | 10 | HTTP connect timeout (seconds) |
+| NEWS_READ_TIMEOUT | 30 | HTTP read timeout (seconds) |
+| NEWS_MAX_RETRIES | 2 | Extra attempts after a retryable failure |
+| NEWS_BACKOFF_BASE_SECONDS | 2 | Retry backoff base |
+| NEWS_MAX_RETRY_AFTER_SECONDS | 60 | Maximum accepted Retry-After |
+| NEWS_SCHEDULER_RUN_LIMIT | 25 | New article fetches per scheduled run |
+| NEWS_SCHEDULER_JITTER_SECONDS | 60 | Random schedule offset (seconds) |
+| NEWS_LOG_LEVEL | INFO | Logging level |
+| NEWS_AUTH_ORIGIN | unset | Required exact public origin when serving |
+| NEWS_AUTH_COOKIE_SECURE | true | HTTPS session cookies; false only for loopback development |
+| NEWS_AUTH_SESSION_TTL_SECONDS | 3600 | Absolute session lifetime (60–86400 seconds) |
+| NEWS_ENVIRONMENT | development | Development or production |
+| NEWS_EMBEDDED_SCHEDULER | false | Run scheduler within the API process |
+| NEWS_TRUSTED_PROXY_IPS | empty | Explicit trusted proxy IP addresses |
+| NEWS_ENABLE_API_DOCS | true in dev, false in prod | Administrator interactive documentation |
+
+NEWS_PUBLIC_HOST is additionally required by Compose to construct the public
+HTTPS origin. Production uses a persistent SQLite path and sets the embedded
+scheduler and secure cookies on; see [deployment configuration](docs/deployment.md)
+for the exact Compose overrides and proxy setup.
+
+## Authentication and API
+
+Passwords are hashed with Argon2id. Random session tokens are issued in
+HttpOnly, SameSite=Strict cookies (Secure in production); their hashes and
+expiry times are stored in SQLite. Logout revokes the session. There is no
+public registration. Administrators can retry failed articles and access API
+documentation; viewers can read source and article data.
+
+| Method | Endpoint | Access |
+|---|---|---|
+| GET | /healthz | Public runtime health probe |
+| GET | /login | Public login page |
+| POST | /auth/login | Public, rate-limited |
+| POST | /auth/logout | Authenticated |
+| GET | /auth/me | Authenticated |
+| GET | / | Authenticated dashboard |
+| GET | /sources | Authenticated |
+| GET | /sources/{slug}/health | Authenticated |
+| GET | /articles | Authenticated, filterable and paginated |
+| GET | /articles/{article_id} | Authenticated; include_body=true includes stored text |
+| GET | /failures | Authenticated |
+| POST | /articles/{article_id}/retry | Administrator |
+| GET | /openapi.json | Administrator |
+| GET | /docs, /redoc | Administrator, when enabled |
+
+POST requests must include the configured Origin header (browser requests
+provide it automatically). Invalid sessions return 401; unauthorized roles or
+origins return 403. See the [authentication guide](docs/authentication.md)
+for account provisioning, cookie handling and additional details.
+
+## Database migrations
+
+Alembic records the applied revision in the alembic_version table:
+
+- 0001_initial_news: five news ingestion tables.
+- 0002_authentication: users and authentication sessions.
+
+Normal runtime commands check the required revision; they do not create
+or migrate tables on startup. The migrate command is repeatable. For an
+unversioned existing database, explicit adoption checks the original schema
+and foreign-key consistency before recording a revision; unknown or partial
+schemas are rejected.
+
+Follow the [database guide](docs/database.md) for backup, adoption, schema
+updates and rollback. Downgrading the initial revisions can delete tables
+and data; use disposable databases for downgrade tests.
+
+## Production deployment
+
+The supported deployment target is one Docker host with one non-root Python
+application container (API and embedded scheduler) and a Caddy reverse proxy.
+Caddy publishes ports 80 and 443 and manages HTTPS certificates; the app
+port is not published. SQLite and certificate data use persistent named
+volumes.
+
+On a configured deployment host, copy .env.production.example to
+.env.production and replace the domain and crawler-contact placeholders.
+Point the domain to the host, allow ports 80 and 443, and follow the
+[deployment guide](docs/deployment.md) for building, migrating and starting
+services. Upgrade existing databases only while services are stopped and
+after taking a backup.
+
+The [database guide](docs/database.md) describes the migration step for fresh
+and existing deployments. Login throttling is process-local; do not scale
+to multiple workers or replicas without revisiting database, scheduler and
+rate-limiting design.
+
+## Testing and linting
+
+```bash
+uv sync --locked --extra dev
+uv run --no-sync pytest -q
+uv run --no-sync ruff check .
+uv build --no-sources
+```
+
+The tests use synthetic publishers, temporary SQLite databases and FastAPI's
+test client. GitHub Actions runs lint, tests, package build, container build,
+Compose and Caddy validation, migration and runtime smoke checks. CI does not
+automatically deploy a live server.
+
+## Project structure
+
+```text
+news-scraper/
+├── README.md
+├── config/sources.yaml
+├── docs/
+│   ├── authentication.md
+│   ├── database.md
+│   └── deployment.md
+├── src/news_scraper/
+│   ├── api.py
+│   ├── auth.py
+│   ├── cli.py
+│   ├── dashboard.py
+│   ├── db/
+│   │   ├── migrations/
+│   │   ├── migration.py
+│   │   ├── models.py
+│   │   ├── queries.py
+│   │   └── session.py
+│   ├── discovery/
+│   ├── extraction/
+│   ├── fetching/
+│   ├── pipeline/
+│   ├── logging_config.py
+│   ├── scheduler.py
+│   └── settings.py
+├── tests/
+├── .github/workflows/ci.yml
+├── .env.example
+├── .env.production.example
+├── alembic.ini
+├── Dockerfile
+├── compose.yaml
+├── Caddyfile
+├── pyproject.toml
+└── uv.lock
+```
+
+## Operational limitations and development
+
+- Collection depends on publisher availability, access policies and page
+  structure. Only RSS/Atom and sitemap discovery are implemented; API/category
+  discovery and browser-rendered JavaScript extraction are not supported.
+- SOCKS proxy support is not installed by default. Configure the crawler's
+  network and proxy environment appropriately.
+- SQLite, the scheduler and process-local login quotas are intended for a
+  single-worker, single-replica deployment.
+- Stored article content and raw HTML can grow over time. Review publication
+  permissions and establish a retention and backup policy before production use.
+- Health checks measure database connectivity and embedded scheduler availability,
+  not the availability of every publisher.
+
+For changes, keep schema revisions immutable once deployed, add tests for new
+behavior, and run the checks above before opening a pull request. Do not commit
+local environment files, databases, passwords or session tokens. No license file
+is currently included in the repository.
