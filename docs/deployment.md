@@ -12,7 +12,7 @@ requires an HTTPS origin and secure session cookies in production.
 - Keep the configuration single-worker and single-replica. SQLite and the
   in-memory login limiter are not designed for multiple application replicas.
 - Review publisher access and retention policies, set a real crawler contact,
-  and complete the database migration phase before using existing production data.
+  and follow the [database migration guide](database.md) before using existing production data.
 - Make a database backup before deploying changes. Do not remove the named
   data volume unless you intentionally want to delete the database.
 
@@ -28,11 +28,16 @@ and database preparation:
 ```bash
 docker compose --env-file .env.production config --quiet
 docker compose --env-file .env.production build
+docker compose --env-file .env.production run --rm --no-deps app python -m news_scraper.cli migrate
 docker compose --env-file .env.production up -d
 docker compose --env-file .env.production ps
 docker compose --env-file .env.production exec app python -m news_scraper.cli create-user --username admin --role admin
 docker compose --env-file .env.production logs -f app
 ```
+
+For an existing or upgrading database, stop the running services, back up the
+database, and follow [database migrations](database.md) before starting the new
+image. An unversioned database must be explicitly adopted before migrate.
 
 Visit the configured HTTPS domain. Caddy manages certificates and redirects
 HTTP to HTTPS. The application rejects insecure production requests except

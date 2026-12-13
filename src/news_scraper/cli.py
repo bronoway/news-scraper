@@ -9,9 +9,10 @@ from dataclasses import asdict
 
 from sqlmodel import Session, col, select
 
+from news_scraper.db.migration import DatabaseMigrationError, adopt_database, database_status
 from news_scraper.db.models import Article
 from news_scraper.db.queries import get_source_by_slug
-from news_scraper.db.session import get_engine, get_initialized_engine
+from news_scraper.db.session import get_engine, get_initialized_engine, get_ready_engine
 from news_scraper.logging_config import setup_logging
 from news_scraper.pipeline.health import compute_health
 from news_scraper.pipeline.ingest import run_source
@@ -19,8 +20,27 @@ from news_scraper.settings import get_settings, load_sources
 
 
 def cmd_init_db(_: argparse.Namespace) -> int:
-    get_initialized_engine(get_settings().database_url)
+    get_initialized_engine(get_settings().database_url).dispose()
     print("Database ready.")
+    return 0
+
+
+def cmd_db_status(_: argparse.Namespace) -> int:
+    engine = get_engine(get_settings().database_url)
+    try:
+        print(json.dumps(database_status(engine), indent=2))
+    finally:
+        engine.dispose()
+    return 0
+
+
+def cmd_adopt_db(_: argparse.Namespace) -> int:
+    engine = get_engine(get_settings().database_url)
+    try:
+        revision = adopt_database(engine)
+        print(f"Adopted existing schema at {revision}. Run migrate to apply pending revisions.")
+    finally:
+        engine.dispose()
     return 0
 
 
@@ -34,14 +54,14 @@ def cmd_run_once(args: argparse.Namespace) -> int:
     if cfg is None or not cfg.enabled:
         print(f"Source {args.source!r} not found or disabled. Available: {', '.join(sources) or 'none'}")
         return 1
-    engine = get_initialized_engine(settings.database_url)
+    engine = get_ready_engine(settings.database_url)
     stats = run_source(engine, settings, cfg, limit=args.limit)
     print(json.dumps(asdict(stats), indent=2))
     return 0
 
 
 def cmd_show(args: argparse.Namespace) -> int:
-    engine = get_engine(get_settings().database_url)
+    engine = get_ready_engine(get_settings().database_url)
     with Session(engine) as session:
         src = get_source_by_slug(session, args.source)
         if src is None:
@@ -60,7 +80,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def cmd_health(args: argparse.Namespace) -> int:
-    engine = get_engine(get_settings().database_url)
+    engine = get_ready_engine(get_settings().database_url)
     with Session(engine) as session:
         health = compute_health(session, args.source, days=args.days)
     if health is None:
@@ -89,7 +109,7 @@ def cmd_start_scheduler(args: argparse.Namespace) -> int:
         print("Use the embedded scheduler; stop the API and disable it for standalone collection.", file=sys.stderr)
         return 1
     sources = load_sources(settings.sources_file)
-    engine = get_initialized_engine(settings.database_url)
+    engine = get_ready_engine(settings.database_url)
     try:
         scheduler, runners = build_scheduler(engine, settings, sources, run_now=args.run_now)
     except ValueError as exc:  # bad cron string in sources.yaml
@@ -136,7 +156,7 @@ def cmd_user(args: argparse.Namespace) -> int:
     if password != confirmation:
         print("Passwords do not match.", file=sys.stderr)
         return 1
-    engine = get_initialized_engine(get_settings().database_url)
+    engine = get_ready_engine(get_settings().database_url)
     try:
         if args.command == "create-user":
             create_user(engine, args.username, password, args.role)
@@ -170,7 +190,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    engine = get_initialized_engine(settings.database_url)
+    engine = get_ready_engine(settings.database_url)
     print(f"Dashboard: {settings.auth_origin}/   API docs: {settings.auth_origin}/docs")
     uvicorn.run(create_app(engine, settings), host=args.host, port=args.port, workers=1,
                 log_config=None, access_log=False, proxy_headers=bool(settings.proxy_ips),
@@ -181,7 +201,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="news_scraper")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("init-db").set_defaults(func=cmd_init_db)
+    sub.add_parser("init-db", help="initialize or upgrade the database").set_defaults(func=cmd_init_db)
+    sub.add_parser("migrate", help="apply pending database revisions").set_defaults(func=cmd_init_db)
+    sub.add_parser("db-status", help="display the database revision").set_defaults(func=cmd_db_status)
+    sub.add_parser("adopt-db", help="record the revision of a validated legacy database").set_defaults(func=cmd_adopt_db)
     run = sub.add_parser("run-once")
     run.add_argument("--source", required=True)
     run.add_argument("--limit", type=int, default=None, help="max NEW articles to fetch this run")
@@ -210,7 +233,11 @@ def main() -> int:
     serve.set_defaults(func=cmd_serve)
     args = parser.parse_args()
     setup_logging(get_settings().log_level)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except DatabaseMigrationError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

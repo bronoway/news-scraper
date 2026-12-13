@@ -67,9 +67,10 @@ limiting and trusted proxy configuration are in place. Never trust caller-suppli
 forwarding headers. Stored publisher text is private; review publisher permissions
 and retention before external use.
 
-The users and auth_sessions tables are created by current database initialization.
-Versioned migrations are planned separately. Do not deploy publicly until production
-configuration and migrations have been completed.
+The users and auth_sessions tables are created by Alembic revision
+0002_authentication. Apply database migrations before provisioning accounts or
+starting the application; see [database migrations](database.md) for adopting
+existing databases without losing data.
 
 For the single-server production configuration, see [deployment configuration](deployment.md).
 Compose sets secure cookies and the trusted origin, runs one API worker with

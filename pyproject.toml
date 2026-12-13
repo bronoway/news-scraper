@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.11"
 # Use uv to track resolved versions in uv.lock.
 dependencies = ["httpx", "feedparser", "trafilatura", "pydantic", "sqlmodel", "pyyaml",
-  "apscheduler>=3.10,<4", "fastapi", "uvicorn", "pwdlib[argon2]", "lxml", "sqlalchemy"]
+  "apscheduler>=3.10,<4", "fastapi", "uvicorn", "pwdlib[argon2]", "lxml", "sqlalchemy", "alembic"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]

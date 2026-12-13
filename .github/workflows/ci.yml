@@ -49,7 +49,10 @@ jobs:
               access:
                 allowed_domains: [publisher.example.invalid]
           CONFIG
+          docker volume create news-scraper-ci-data
+          docker run --rm -v news-scraper-ci-data:/app/data news-scraper:local python -m news_scraper.cli migrate
           docker run -d --name news-scraper-ci \
+            -v news-scraper-ci-data:/app/data \
             -v "$RUNNER_TEMP/news-ci.yaml:/app/config/sources.yaml:ro" \
             -e NEWS_ENVIRONMENT=production \
             -e NEWS_AUTH_ORIGIN=https://news.example.test \
@@ -72,3 +75,4 @@ jobs:
         run: |
           docker logs news-scraper-ci || true
           docker rm -f news-scraper-ci || true
+          docker volume rm news-scraper-ci-data || true

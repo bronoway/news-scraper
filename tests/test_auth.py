@@ -242,6 +242,7 @@ def test_cli_user_creation_and_reset(tmp_path, monkeypatch, capsys):
 
     database_url = f"sqlite:///{tmp_path / 'cli.db'}"
     monkeypatch.setenv("NEWS_DATABASE_URL", database_url)
+    get_initialized_engine(database_url).dispose()
     get_settings.cache_clear()
     try:
         monkeypatch.setattr("news_scraper.cli.getpass.getpass", lambda prompt: PASSWORD)
