@@ -3,7 +3,8 @@ name = "news-scraper"
 version = "0.1.0"
 requires-python = ">=3.11"
 # Unpinned on purpose: I couldn't verify exact versions. Pin them after your first working run.
-dependencies = ["httpx", "feedparser", "trafilatura", "pydantic", "sqlmodel", "pyyaml"]
+dependencies = ["httpx", "feedparser", "trafilatura", "pydantic", "sqlmodel", "pyyaml",
+  "apscheduler>=3.10,<4", "fastapi", "uvicorn"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
