@@ -1,0 +1,153 @@
+"""Inspection API (FastAPI) + a one-page dashboard. Read-only except POST /articles/{id}/retry.
+
+Meant for local use: `serve` binds to 127.0.0.1 by default and there is NO authentication.
+"""
+from __future__ import annotations
+
+import json
+import threading
+from typing import Callable
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse
+from sqlalchemy import func
+from sqlalchemy.engine import Engine
+from sqlmodel import Session, col, select
+
+from news_scraper.dashboard import DASHBOARD_HTML
+from news_scraper.db.models import Article, ExtractionRun, Source
+from news_scraper.pipeline.health import Rate, SourceHealth, compute_health
+from news_scraper.pipeline.retry import retry_article
+from news_scraper.scheduler import SourceRunner
+from news_scraper.settings import Settings, SourceConfig, load_sources
+
+
+def _rate(r: Rate) -> dict:
+    return {"num": r.num, "den": r.den, "pct": None if r.value is None else round(r.value * 100, 1)}
+
+
+def _health(h: SourceHealth) -> dict:
+    return {
+        "status": h.status, "reasons": h.reasons, "window_days": h.days,
+        "discovery_success": _rate(h.discovery_success), "fetch_success": _rate(h.fetch_success),
+        "extraction_success": _rate(h.extraction_success), "validation_pass": _rate(h.validation_pass),
+        "duplicate_rate": _rate(h.duplicate_rate), "new_urls": h.new_urls, "retries": h.retries,
+        "last_success_at": h.last_success_at, "hours_since_success": h.hours_since_success,
+        "consecutive_discovery_failures": h.consecutive_discovery_failures,
+    }
+
+
+def _article_summary(a: Article, slug: str) -> dict:
+    return {"id": a.id, "source": slug, "title": a.title, "status": a.status, "failure_reason": a.failure_reason,
+            "needs_review": a.needs_review, "published_at": a.published_at, "discovered_at": a.discovered_at,
+            "retrieved_at": a.retrieved_at, "body_char_count": a.body_char_count,
+            "source_url": a.source_url, "canonical_url": a.canonical_url}
+
+
+def create_app(engine: Engine, settings: Settings,
+               sources_loader: Callable[[], dict[str, SourceConfig]] | None = None,
+               fetcher_factory: Callable[[SourceConfig], object] | None = None) -> FastAPI:
+    """`sources_loader` and `fetcher_factory` exist so tests can inject a config and a fake HTTP server."""
+    load = sources_loader or (lambda: load_sources(settings.sources_file))
+    app = FastAPI(title="News scraper inspection API", version="0.3.0")
+    runners: dict[str, SourceRunner] = {}
+    runners_lock = threading.Lock()
+
+    def runner_for(cfg: SourceConfig) -> SourceRunner:
+        with runners_lock:
+            if cfg.id not in runners:
+                runners[cfg.id] = SourceRunner(engine, settings, cfg,
+                                               fetcher=fetcher_factory(cfg) if fetcher_factory else None)
+            return runners[cfg.id]
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def dashboard() -> str:
+        return DASHBOARD_HTML
+
+    @app.get("/sources")
+    def list_sources(days: int = Query(7, ge=1, le=90)) -> list[dict]:
+        with Session(engine) as s:
+            out = []
+            for src in s.exec(select(Source).order_by(Source.slug)).all():
+                counts = dict(s.exec(select(Article.status, func.count()).where(Article.source_id == src.id)
+                                     .group_by(Article.status)).all())
+                out.append({"slug": src.slug, "name": src.name, "homepage_url": src.homepage_url,
+                            "is_active": src.is_active, "articles_by_status": counts,
+                            "health": _health(compute_health(s, src.slug, days=days))})
+            return out
+
+    @app.get("/sources/{slug}/health")
+    def source_health(slug: str, days: int = Query(7, ge=1, le=90)) -> dict:
+        with Session(engine) as s:
+            h = compute_health(s, slug, days=days)
+        if h is None:
+            raise HTTPException(404, f"Unknown source {slug!r} (has it been run yet?)")
+        return _health(h)
+
+    @app.get("/articles")
+    def list_articles(source: str | None = None, status: str | None = None,
+                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> dict:
+        with Session(engine) as s:
+            stmt = select(Article, Source.slug).join(Source, Source.id == Article.source_id)
+            if source:
+                stmt = stmt.where(Source.slug == source)
+            if status:
+                stmt = stmt.where(Article.status == status)
+            total = s.exec(select(func.count()).select_from(stmt.subquery())).one()
+            rows = s.exec(stmt.order_by(col(Article.id).desc()).limit(limit).offset(offset)).all()
+            return {"total": total, "limit": limit, "offset": offset,
+                    "items": [_article_summary(a, slug) for a, slug in rows]}
+
+    @app.get("/articles/{article_id}")
+    def get_article(article_id: int, include_body: bool = False) -> dict:
+        """Full article text is only returned with ?include_body=true (it is the publisher's content: keep it private)."""
+        with Session(engine) as s:
+            row = s.exec(select(Article, Source.slug).join(Source, Source.id == Article.source_id)
+                         .where(Article.id == article_id)).first()
+            if row is None:
+                raise HTTPException(404, f"Article {article_id} not found")
+            a, slug = row
+            data = _article_summary(a, slug)
+            data.update({"authors": json.loads(a.authors_json or "[]"), "language": a.language,
+                         "lead_image_url": a.lead_image_url, "content_hash": a.content_hash,
+                         "extraction_confidence": a.extraction_confidence, "extraction_method": a.extraction_method,
+                         "published_at_missing": a.published_at_missing, "canonical_missing": a.canonical_missing,
+                         "discovered_via": a.discovered_via})
+            if include_body:
+                data["body_text"] = a.body_text
+            return data
+
+    @app.get("/failures")
+    def list_failures(source: str | None = None, limit: int = Query(50, ge=1, le=200)) -> list[dict]:
+        """Most recent failed pipeline stages (fetch, extract, validate, discovery), newest first."""
+        with Session(engine) as s:
+            stmt = (select(ExtractionRun, Source.slug).join(Source, Source.id == ExtractionRun.source_id)
+                    .where(ExtractionRun.status == "failed"))
+            if source:
+                stmt = stmt.where(Source.slug == source)
+            rows = s.exec(stmt.order_by(col(ExtractionRun.id).desc()).limit(limit)).all()
+            return [{"id": r.id, "source": slug, "run_id": r.run_id, "stage": r.stage, "url": r.url,
+                     "article_id": r.article_id, "error_class": r.error_class, "error_message": r.error_message,
+                     "duration_ms": r.duration_ms, "created_at": r.created_at} for r, slug in rows]
+
+    @app.post("/articles/{article_id}/retry")
+    def retry(article_id: int) -> dict:
+        """Re-fetch and re-process one failed / extraction_failed / needs_review article (1 to ~3 HTTP requests)."""
+        with Session(engine) as s:
+            slug = s.exec(select(Source.slug).join(Article, Article.source_id == Source.id)
+                          .where(Article.id == article_id)).first()
+        if slug is None:
+            raise HTTPException(404, f"Article {article_id} not found")
+        cfg = load().get(slug)
+        if cfg is None:
+            raise HTTPException(409, f"Source {slug!r} is not in sources.yaml any more, so its access rules are unknown")
+        runner = runner_for(cfg)
+        with runner.lock:  # same per-source lock the scheduler uses: retries obey the same rate limit
+            try:
+                return retry_article(engine, settings, cfg, article_id, fetcher=runner.fetcher)
+            except LookupError as exc:
+                raise HTTPException(404, str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+    return app
