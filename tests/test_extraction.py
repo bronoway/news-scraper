@@ -1,6 +1,6 @@
 from news_scraper.extraction.trafilatura_extractor import extract_article
 
-# SYNTHETIC page for a smoke test. Replace with real saved publisher HTML (tests/fixtures/<source>/).
+# Synthetic article fixture for extraction tests.
 HTML = """<html><head><title>Council approves new bike lanes | T News</title>
 <link rel="canonical" href="https://t.test/news/bike-lanes"></head><body>
 <nav>Home | World | Sport</nav>

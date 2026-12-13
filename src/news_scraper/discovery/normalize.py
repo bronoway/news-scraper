@@ -53,7 +53,7 @@ def content_hash(title: str, body: str) -> str:
 
 
 def parse_iso_datetime(value: str | None) -> datetime | None:
-    """ISO-8601 string -> timezone-aware datetime. Naive values are ASSUMED to be UTC. None if unparsable."""
+    """Parse an ISO-8601 date, treating naive values as UTC. Return None on failure."""
     if not value:
         return None
     try:

@@ -18,35 +18,38 @@ RETRYABLE = ("failed", "extraction_failed", "needs_review")
 
 def retry_article(engine: Engine, settings: Settings, cfg: SourceConfig, article_id: int,
                   fetcher: PoliteFetcher | None = None) -> dict:
-    """Re-fetch and re-process one article.
+    """Retry a stored article, preserving the original if no replacement is stored.
 
-    LookupError  -> no such article
-    ValueError   -> its status is not retryable (e.g. already extracted)
-    The old record is only replaced if the retry produced a new one. If the retry hit a transient error
-    (nothing new was stored), the original record is left exactly as it was.
+    Raise LookupError for a missing article or ValueError for a non-retryable status.
     """
     own_fetcher = fetcher is None
     with Session(engine) as session:
-        old = session.get(Article, article_id)
-        if old is None:
+        original_article = session.get(Article, article_id)
+        if original_article is None:
             raise LookupError(f"Article {article_id} not found")
-        if old.status not in RETRYABLE:
-            raise ValueError(f"Article {article_id} has status {old.status!r}; only {', '.join(RETRYABLE)} can be retried")
-        source_id, original_hash, previous_status = old.source_id, old.url_hash, old.status
-        item = DiscoveredUrl(url=old.source_url, title=old.title, published_at=old.published_at, via=old.discovered_via)
+        if original_article.status not in RETRYABLE:
+            raise ValueError(
+                f"Article {article_id} has status {original_article.status!r}; "
+                f"only {', '.join(RETRYABLE)} can be retried"
+            )
+        source_id, original_hash, previous_status = (
+            original_article.source_id, original_article.url_hash, original_article.status
+        )
+        item = DiscoveredUrl(url=original_article.source_url, title=original_article.title,
+                             published_at=original_article.published_at, via=original_article.discovered_via)
 
-        # Move the old row out of the way (the (source_id, url_hash) pair is unique) while the retry runs.
-        old.url_hash = f"retired:{old.id}:{original_hash}"
-        session.add(old)
+        # Temporarily release the unique (source_id, url_hash) key.
+        original_article.url_hash = f"retired:{original_article.id}:{original_hash}"
+        session.add(original_article)
         session.commit()
 
         run_id = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}-{cfg.id}-retry-{article_id}"
         ctx = RunContext(run_id=run_id, cfg=cfg, source_id=source_id, stats=RunStats(), attempted=set())
         fetcher = fetcher or PoliteFetcher(settings, cfg.access)
-        replaced = None
+        replacement = None
         try:
             _process_item(session, fetcher, ctx, item)
-            replaced = session.exec(select(Article).where(
+            replacement = session.exec(select(Article).where(
                 Article.source_id == source_id, Article.url_hash == original_hash)).first()
         except Exception:
             session.rollback()
@@ -54,24 +57,24 @@ def retry_article(engine: Engine, settings: Settings, cfg: SourceConfig, article
         finally:
             if own_fetcher:
                 fetcher.close()
-            if replaced is None:  # nothing took its place: put the original back untouched
+            if replacement is None:  # nothing took its place: put the original back untouched
                 restored = session.get(Article, article_id)
                 restored.url_hash = original_hash
                 session.add(restored)
                 session.commit()
 
-        if replaced is None:  # transient failure during the retry: the original record stays as it was
+        if replacement is None:  # transient failure during the retry: the original record stays as it was
             return retry_outcome_when_unchanged(session.get(Article, article_id))
 
-        # The retry produced a new record: drop the old one (keep its history rows, unlinked).
+        # Preserve extraction history when removing the previous record.
         session.exec(update(ExtractionRun).where(ExtractionRun.article_id == article_id).values(article_id=None))
         raw = session.get(ArticleRawHtml, article_id)
         if raw is not None:
             session.delete(raw)
         session.delete(session.get(Article, article_id))
         session.commit()
-        return {"retried": True, "previous_status": previous_status, "article_id": replaced.id,
-                "status": replaced.status, "failure_reason": replaced.failure_reason}
+        return {"retried": True, "previous_status": previous_status, "article_id": replacement.id,
+                "status": replacement.status, "failure_reason": replacement.failure_reason}
 
 
 def retry_outcome_when_unchanged(article: Article) -> dict:

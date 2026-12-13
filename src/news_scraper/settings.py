@@ -1,4 +1,4 @@
-"""Runtime settings (env vars) and the Pydantic models for sources.yaml."""
+"""Runtime settings and source configuration models."""
 from __future__ import annotations
 
 import os
@@ -13,15 +13,15 @@ class Settings(BaseModel):
     database_url: str = "sqlite:///data/news.db"
     sources_file: Path = Path("config/sources.yaml")
     user_agent_name: str = "NewsScraperMVP"
-    contact_url: str = "https://example.com/contact"  # TODO: set NEWS_CONTACT_URL to a real contact
+    contact_url: str = "https://example.com/contact"  # Override NEWS_CONTACT_URL with a real crawler contact.
     connect_timeout: float = 10.0
     read_timeout: float = 30.0
-    max_retries: int = 2  # retries AFTER the first attempt, for transient errors only
-    backoff_base_seconds: float = 2.0  # waits base * 2**attempt: 2s, 4s
-    max_retry_after_seconds: float = 60.0  # if a server says "retry later" than this, give up for this run
-    # Scheduler. Both numbers are my ASSUMPTIONS, not measured: tune them after watching real runs.
-    scheduler_run_limit: int = 25  # max NEW articles fetched per scheduled run (25 x 5s delay ~ 2 min of fetching)
-    scheduler_jitter_seconds: int = 60  # random start offset so runs don't all hit the publisher on the exact hour
+    max_retries: int = 2  # Retries after the initial attempt.
+    backoff_base_seconds: float = 2.0
+    max_retry_after_seconds: float = 60.0  # Defer requests with a longer Retry-After.
+    # Tune scheduler defaults against observed collection times.
+    scheduler_run_limit: int = 25  # Maximum new article fetches per run.
+    scheduler_jitter_seconds: int = 60  # Spread scheduled requests across publishers.
     log_level: str = "INFO"
 
     @property
@@ -40,7 +40,6 @@ def get_settings() -> Settings:
     return Settings(**overrides)
 
 
-# ---- sources.yaml models ----
 class EndpointConfig(BaseModel):
     type: str  # rss | sitemap | api | category
     url: str
@@ -50,7 +49,7 @@ class EndpointConfig(BaseModel):
 class AccessConfig(BaseModel):
     respect_robots: bool = True
     min_delay_seconds: float = 5.0
-    # If robots.txt asks for a longer gap than this (Crawl-delay), we skip the source instead of sleeping for ages.
+    # Skip sources that require a longer crawl delay.
     max_delay_seconds: float = 120.0
     max_concurrency: int = 1
     allowed_domains: list[str]
@@ -80,5 +79,5 @@ class SourceConfig(BaseModel):
 
 
 def load_sources(path: Path) -> dict[str, SourceConfig]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return {s["id"]: SourceConfig(**s) for s in data.get("sources", [])}
+    source_config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {s["id"]: SourceConfig(**s) for s in source_config.get("sources", [])}

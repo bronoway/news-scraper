@@ -1,8 +1,4 @@
-"""APScheduler jobs: one job per RSS/sitemap endpoint, using the cron string from sources.yaml.
-
-Rate limiting is per SOURCE, not per job: all jobs of a source share one PoliteFetcher (so its delay, robots
-cache and crawl-delay apply across them) and one lock (so only one of them runs at a time).
-"""
+"""Schedule enabled RSS and sitemap endpoints with per-source rate limiting and locking."""
 from __future__ import annotations
 
 import logging
@@ -41,7 +37,7 @@ class SourceRunner:
         return self._fetcher
 
     def run_endpoint(self, ep: EndpointConfig) -> None:
-        """One scheduled run. Never raises: a crash here must not stop future runs."""
+        """Run one endpoint without allowing a job failure to stop future runs."""
         if not self.lock.acquire(blocking=False):
             log.warning("job_skipped_busy", extra={"source": self.cfg.id, "url": ep.url,
                                                    "detail": "previous run of this source still going"})
@@ -81,15 +77,15 @@ def build_scheduler(engine: Engine, settings: Settings, sources: dict[str, Sourc
                 trigger = CronTrigger.from_crontab(ep.schedule, timezone="UTC")  # cron strings are read as UTC
             except ValueError as exc:
                 raise ValueError(f"Source {cfg.id!r}, endpoint {ep.url}: bad schedule {ep.schedule!r} ({exc})") from exc
-            # Must be set on the trigger: add_job(jitter=...) is silently ignored when a trigger OBJECT is passed.
+            # APScheduler ignores job-level jitter when given a trigger instance.
             trigger.jitter = settings.scheduler_jitter_seconds
             extra = {}
-            if run_now:  # NOTE: passing next_run_time=None would create the job PAUSED, so only pass it when set
+            if run_now:  # An explicit None would pause the job.
                 extra["next_run_time"] = utcnow()
             scheduler.add_job(
                 runner.run_endpoint, trigger, args=[ep], id=job_id(cfg, ep), name=f"{cfg.id} {ep.type}",
                 max_instances=1,  # APScheduler-level guard; the source lock above is the real rate limit
-                coalesce=True,  # if several runs were missed (laptop asleep), run once, not N times
-                misfire_grace_time=300,  # a run up to 5 min late still happens (my assumption)
+                coalesce=True,  # Combine missed runs into one.
+                misfire_grace_time=300,  # Allow runs up to five minutes late.
                 replace_existing=True, **extra)
     return scheduler, runners

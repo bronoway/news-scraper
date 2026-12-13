@@ -1,5 +1,4 @@
-"""Polite HTTP: allowed domains, robots.txt (incl. Crawl-delay), per-source delay, timeouts,
-manual redirect handling and retry with exponential backoff for transient failures."""
+"""Rate-limited HTTP fetching with robots.txt checks and transient retries."""
 from __future__ import annotations
 
 import logging
@@ -18,11 +17,11 @@ MAX_REDIRECTS = 5
 
 
 class FetchError(Exception):
-    """Failure classification lives in two flags:
+    """Classify fetch failures for the ingestion pipeline.
 
-    permanent -> recorded as a 'failed' article and never fetched again (404/410, 401/403, robots, bad domain)
-    retryable -> worth another attempt inside this run (timeouts, network errors, 408/429/5xx)
-    Neither flag -> not retried now, but the next run tries again (e.g. crawl-delay too long).
+    Permanent failures are stored and skipped by automatic collection.
+    Retryable failures can be retried in the current run.
+    Other failures are deferred until the next run.
     """
 
     def __init__(self, message: str, *, error_class: str, status_code: int | None = None,
@@ -37,7 +36,7 @@ class FetchError(Exception):
 
 
 def _parse_retry_after(value: str | None) -> float | None:
-    """Retry-After as seconds only. The HTTP-date form is ignored (we then use normal backoff)."""
+    """Parse Retry-After seconds; use normal backoff for HTTP dates."""
     try:
         return float(value) if value is not None else None
     except ValueError:
@@ -55,7 +54,7 @@ class PoliteFetcher:
         self._client = client or httpx.Client(
             headers={"User-Agent": settings.user_agent},
             timeout=httpx.Timeout(connect=settings.connect_timeout, read=settings.read_timeout, write=10.0, pool=10.0),
-            follow_redirects=False,  # we follow redirects ourselves so every hop is domain- and robots-checked
+            follow_redirects=False,  # Check each article redirect against domain and robots.txt restrictions.
         )
         self._allowed = {d.lower() for d in access.allowed_domains}
         self._last_request: float | None = None
@@ -72,13 +71,12 @@ class PoliteFetcher:
         self._client.close()
 
     def drain_retries(self) -> list[str]:
-        """Error classes of the retries since the last call (the caller logs them), then clears the list."""
+        """Return and clear recorded retry error classes."""
         retries, self._retry_errors = self._retry_errors, []
         return retries
 
-    # ---- rate limiting -------------------------------------------------
     def _delay_for(self, origin: str) -> float:
-        """Gap between requests: our configured minimum, or robots.txt Crawl-delay if that is longer."""
+        """Use the longer of the configured delay and robots.txt Crawl-delay."""
         rp = self._robots.get(origin)
         crawl = rp.crawl_delay(self._ua_name) if rp else None
         return max(self._access.min_delay_seconds, float(crawl or 0))
@@ -90,7 +88,6 @@ class PoliteFetcher:
         if remaining > 0:
             self._sleep(remaining)
 
-    # ---- robots.txt ----------------------------------------------------
     def _robots_for(self, url: str) -> RobotFileParser:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
@@ -104,9 +101,9 @@ class PoliteFetcher:
             if resp.status_code < 400:
                 rp.parse(resp.text.splitlines())
             elif resp.status_code < 500:
-                rp.parse([])  # 4xx = no rules published -> allow
+                rp.parse([])  # Treat 4xx as unavailable robots.txt rules.
             else:
-                rp.disallow_all = True  # 5xx = be conservative
+                rp.disallow_all = True  # Disallow crawling when robots.txt returns a server error.
         except httpx.HTTPError:
             rp.disallow_all = True
         rp.modified()  # without this, can_fetch() returns False for parsed files
@@ -114,7 +111,7 @@ class PoliteFetcher:
         return rp
 
     def _check_allowed(self, url: str) -> str:
-        """Domain + robots checks for one URL. Returns its origin."""
+        """Check domain and robots.txt restrictions; return the origin."""
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
         if host not in self._allowed:
@@ -131,7 +128,6 @@ class PoliteFetcher:
                     error_class="CrawlDelayTooLong")
         return origin
 
-    # ---- requests ------------------------------------------------------
     def _check_status(self, resp: httpx.Response) -> httpx.Response:
         code = resp.status_code
         if code < 400:
@@ -139,7 +135,7 @@ class PoliteFetcher:
         retry_after = _parse_retry_after(resp.headers.get("retry-after"))
         if code in (404, 410):
             raise FetchError(f"HTTP {code}", error_class="Gone", status_code=code, permanent=True)
-        if code in (401, 403):  # authentication / access boundary: we never push through it
+        if code in (401, 403):  # Do not retry access denials.
             raise FetchError(f"HTTP {code}", error_class="AccessDenied", status_code=code, permanent=True)
         if code in (408, 429) or code >= 500:
             raise FetchError(f"HTTP {code}", error_class=f"HTTP{code}", status_code=code,
@@ -175,7 +171,7 @@ class PoliteFetcher:
                 if not exc.retryable or attempt == self._settings.max_retries or too_late:
                     raise
                 self._retry_errors.append(exc.error_class)
-                pause = self._settings.backoff_base_seconds * (2 ** attempt)  # 2s, 4s (no jitter: one client only)
+                pause = self._settings.backoff_base_seconds * (2 ** attempt)
                 if exc.retry_after is not None:
                     pause = max(pause, exc.retry_after)
                 log.info("fetch_retry", extra={"url": url, "stage": "fetch", "error_class": exc.error_class,

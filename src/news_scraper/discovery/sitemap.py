@@ -1,8 +1,4 @@
-"""Sitemap discovery: plain sitemaps, Google News sitemaps and sitemap indexes.
-
-Parses bytes that were already fetched politely. Matching is by local element name, so it works
-whatever namespace prefixes a publisher uses.
-"""
+"""Parse XML and Google News sitemaps independently of namespace prefixes."""
 from __future__ import annotations
 
 import gzip
@@ -14,7 +10,7 @@ from lxml import etree  # installed as a trafilatura dependency
 from news_scraper.discovery.normalize import add_unseen_url, parse_iso_datetime
 from news_scraper.discovery.rss import DiscoveredUrl
 
-MAX_BYTES = 50 * 1024 * 1024  # my cap on decompressed size (zip-bomb guard)
+MAX_BYTES = 50 * 1024 * 1024  # Limit decompressed size to guard against zip bombs.
 
 
 @dataclass
@@ -44,7 +40,7 @@ def _maybe_gunzip(content: bytes) -> bytes:
 
 
 def parse_sitemap(content: bytes) -> SitemapContent:
-    """Raises ValueError for anything that isn't a valid sitemap or sitemap index."""
+    """Parse a sitemap or index, raising ValueError for invalid input."""
     try:
         data = _maybe_gunzip(content)
         # No entity expansion and no network access: sitemaps are untrusted input.
@@ -54,7 +50,7 @@ def parse_sitemap(content: bytes) -> SitemapContent:
         raise ValueError(f"Invalid sitemap: {exc}") from exc
 
     kind = etree.QName(root).localname
-    out = SitemapContent()
+    sitemap = SitemapContent()
     if kind == "urlset":
         seen: set[str] = set()
         for el in root.xpath("./*[local-name()='url']"):
@@ -63,15 +59,15 @@ def parse_sitemap(content: bytes) -> SitemapContent:
                 continue
             # Google News sitemaps carry <news:publication_date>; plain ones only have <lastmod>.
             when = parse_iso_datetime(_first(el, "publication_date")) or parse_iso_datetime(_first(el, "lastmod"))
-            out.urls.append(DiscoveredUrl(url=loc, title=_first(el, "title"), published_at=when, via="sitemap"))
-        out.urls = newest_first(out.urls)
+            sitemap.urls.append(DiscoveredUrl(url=loc, title=_first(el, "title"), published_at=when, via="sitemap"))
+        sitemap.urls = newest_first(sitemap.urls)
     elif kind == "sitemapindex":
         entries = []
         for el in root.xpath("./*[local-name()='sitemap']"):
             loc = _first(el, "loc")
             if loc:
                 entries.append(DiscoveredUrl(url=loc, title=None, published_at=parse_iso_datetime(_first(el, "lastmod")), via="sitemap"))
-        out.children = [e.url for e in newest_first(entries)]
+        sitemap.children = [e.url for e in newest_first(entries)]
     else:
         raise ValueError(f"Unexpected sitemap root element: {kind!r}")
-    return out
+    return sitemap

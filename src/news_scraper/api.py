@@ -107,15 +107,17 @@ def create_app(engine: Engine, settings: Settings,
             if row is None:
                 raise HTTPException(404, f"Article {article_id} not found")
             a, slug = row
-            data = _article_summary(a, slug)
-            data.update({"authors": json.loads(a.authors_json or "[]"), "language": a.language,
-                         "lead_image_url": a.lead_image_url, "content_hash": a.content_hash,
-                         "extraction_confidence": a.extraction_confidence, "extraction_method": a.extraction_method,
-                         "published_at_missing": a.published_at_missing, "canonical_missing": a.canonical_missing,
-                         "discovered_via": a.discovered_via})
+            article_details = _article_summary(a, slug)
+            article_details.update({
+                "authors": json.loads(a.authors_json or "[]"), "language": a.language,
+                "lead_image_url": a.lead_image_url, "content_hash": a.content_hash,
+                "extraction_confidence": a.extraction_confidence, "extraction_method": a.extraction_method,
+                "published_at_missing": a.published_at_missing, "canonical_missing": a.canonical_missing,
+                "discovered_via": a.discovered_via
+            })
             if include_body:
-                data["body_text"] = a.body_text
-            return data
+                article_details["body_text"] = a.body_text
+            return article_details
 
     @app.get("/failures")
     def list_failures(source: str | None = None, limit: int = Query(50, ge=1, le=200)) -> list[dict]:
@@ -142,7 +144,7 @@ def create_app(engine: Engine, settings: Settings,
         if cfg is None:
             raise HTTPException(409, f"Source {slug!r} is not in sources.yaml any more, so its access rules are unknown")
         runner = runner_for(cfg)
-        with runner.lock:  # same per-source lock the scheduler uses: retries obey the same rate limit
+        with runner.lock:  # Serialize retries for this source within the API process.
             try:
                 return retry_article(engine, settings, cfg, article_id, fetcher=runner.fetcher)
             except LookupError as exc:

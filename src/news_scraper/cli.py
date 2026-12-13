@@ -44,31 +44,34 @@ def cmd_show(args: argparse.Namespace) -> int:
         rows = session.exec(select(Article).where(Article.source_id == src.id)
                             .order_by(col(Article.id).desc()).limit(args.limit)).all()
         print(f"{'id':>4}  {'status':<17} {'published':<10} {'chars':>6}  title")
-        for a in rows:
-            pub = a.published_at.date().isoformat() if a.published_at else "-"
-            print(f"{a.id:>4}  {a.status:<17} {pub:<10} {a.body_char_count or 0:>6}  {(a.title or '')[:70]}")
+        for article in rows:
+            published = article.published_at.date().isoformat() if article.published_at else "-"
+            print(
+                f"{article.id:>4}  {article.status:<17} {published:<10} "
+                f"{article.body_char_count or 0:>6}  {(article.title or '')[:70]}"
+            )
     return 0
 
 
 def cmd_health(args: argparse.Namespace) -> int:
     engine = get_engine(get_settings().database_url)
     with Session(engine) as session:
-        h = compute_health(session, args.source, days=args.days)
-    if h is None:
+        health = compute_health(session, args.source, days=args.days)
+    if health is None:
         print("Unknown source (has it been run yet?).")
         return 1
-    last = h.last_success_at.isoformat(timespec="seconds") + " UTC" if h.last_success_at else "never"
-    print(f"Source: {h.source}   window: last {h.days} day(s)")
-    print(f"Status: {h.status.upper()}" + (f"  ({'; '.join(h.reasons)})" if h.reasons else ""))
-    print(f"  discovery success   {h.discovery_success}")
-    print(f"  fetch success       {h.fetch_success}")
-    print(f"  extraction success  {h.extraction_success}")
-    print(f"  validation pass     {h.validation_pass}")
-    print(f"  duplicate rate      {h.duplicate_rate}")
-    print(f"  new URLs            {h.new_urls}")
-    print(f"  retries             {h.retries}")
+    last = health.last_success_at.isoformat(timespec="seconds") + " UTC" if health.last_success_at else "never"
+    print(f"Source: {health.source}   window: last {health.days} day(s)")
+    print(f"Status: {health.status.upper()}" + (f"  ({'; '.join(health.reasons)})" if health.reasons else ""))
+    print(f"  discovery success   {health.discovery_success}")
+    print(f"  fetch success       {health.fetch_success}")
+    print(f"  extraction success  {health.extraction_success}")
+    print(f"  validation pass     {health.validation_pass}")
+    print(f"  duplicate rate      {health.duplicate_rate}")
+    print(f"  new URLs            {health.new_urls}")
+    print(f"  retries             {health.retries}")
     print(f"  last valid article  {last}")
-    print(f"  failed discovery runs in a row: {h.consecutive_discovery_failures}")
+    print(f"  failed discovery runs in a row: {health.consecutive_discovery_failures}")
     return 0
 
 

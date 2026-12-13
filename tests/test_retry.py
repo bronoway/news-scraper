@@ -6,7 +6,7 @@ from news_scraper.db.models import Article, ArticleRawHtml, ExtractionRun
 from news_scraper.pipeline.ingest import run_source
 from news_scraper.pipeline.retry import retry_article
 from news_scraper.settings import Settings
-from test_pipeline import PAGES, build, healthy_handler  # fake publisher helpers (SYNTHETIC pages)
+from test_pipeline import PAGES, build, healthy_handler
 
 
 def make_state_handler():

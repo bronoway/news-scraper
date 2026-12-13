@@ -5,7 +5,7 @@ from news_scraper.api import create_app
 from news_scraper.dashboard import DASHBOARD_HTML
 from news_scraper.pipeline.ingest import run_source
 from news_scraper.settings import Settings
-from test_pipeline import build, healthy_handler  # fake publisher helpers (SYNTHETIC pages)
+from test_pipeline import build, healthy_handler
 
 
 @pytest.fixture

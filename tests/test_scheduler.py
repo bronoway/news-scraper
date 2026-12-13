@@ -1,6 +1,5 @@
 import time
 
-import httpx
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlmodel import Session, func, select
@@ -8,7 +7,7 @@ from sqlmodel import Session, func, select
 from news_scraper.db.models import Article, ExtractionRun
 from news_scraper.scheduler import build_scheduler, job_id
 from news_scraper.settings import Settings, SourceConfig
-from test_pipeline import build, healthy_handler  # fake publisher helpers (SYNTHETIC pages)
+from test_pipeline import build, healthy_handler
 
 
 def two_endpoint_cfg(cfg: SourceConfig) -> SourceConfig:

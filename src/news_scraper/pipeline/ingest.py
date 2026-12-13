@@ -1,7 +1,4 @@
-"""Orchestrates one run for one source: discover -> fetch -> extract -> validate -> dedupe -> store.
-
-Every stage writes a row to `extraction_runs`, which is what the health metrics are computed from.
-"""
+"""Run article ingestion and record stage outcomes for source health metrics."""
 from __future__ import annotations
 
 import gzip
@@ -28,7 +25,7 @@ from news_scraper.settings import EndpointConfig, Settings, SourceConfig
 
 log = logging.getLogger(__name__)
 
-MAX_CHILD_SITEMAPS = 3  # how many entries of a sitemap *index* we follow (newest first), one level deep only
+MAX_CHILD_SITEMAPS = 3  # Follow at most three child sitemaps, one level deep.
 
 
 @dataclass
@@ -179,7 +176,7 @@ def _process_item(session: Session, fetcher: PoliteFetcher, ctx: RunContext, ite
 
     rows: list[ExtractionRun] = []
 
-    # ---- fetch (retries with backoff happen inside the fetcher) ----
+    # Fetch
     t0 = time.perf_counter()
     try:
         response = fetcher.get(item.url)
@@ -212,36 +209,36 @@ def _process_item(session: Session, fetcher: PoliteFetcher, ctx: RunContext, ite
                       discovered_via=item.via, retrieved_at=utcnow(), extraction_method="trafilatura",
                       language=cfg.language, status="extraction_failed", failure_reason="NoContentExtracted")
 
-    # ---- extract ----
+    # Extract
     t0 = time.perf_counter()
-    result, error_class = None, "NoContentExtracted"
+    extracted_article, error_class = None, "NoContentExtracted"
     try:
-        result = extract_article(html, item.url)
-    except Exception as exc:  # extractor bugs must not kill the run
+        extracted_article = extract_article(html, item.url)
+    except Exception as exc:  # Isolate extraction failures to this article.
         error_class = type(exc).__name__
         _fail(ctx.run_id, cfg.id, item.url, "extract", error_class, str(exc), t0)
-    if result is None:
+    if extracted_article is None:
         article.failure_reason = error_class
         rows.append(ctx.row(item.url, "extract", "failed", t0, error_class))
     else:
         rows.append(ctx.row(item.url, "extract", "success", t0))
-        published_at = parse_iso_datetime(result.published_raw) or item.published_at  # feed/sitemap date as fallback
-        canonical = _pick_canonical(result.canonical_url, cfg.access.allowed_domains)
-        article.title, article.body_text = result.title or None, result.body or None
-        article.body_char_count = len(result.body)
-        article.authors_json = json.dumps(result.authors)
+        published_at = parse_iso_datetime(extracted_article.published_raw) or item.published_at  # feed/sitemap date as fallback
+        canonical = _pick_canonical(extracted_article.canonical_url, cfg.access.allowed_domains)
+        article.title, article.body_text = extracted_article.title or None, extracted_article.body or None
+        article.body_char_count = len(extracted_article.body)
+        article.authors_json = json.dumps(extracted_article.authors)
         article.published_at, article.published_at_missing = published_at, published_at is None
         article.canonical_url, article.canonical_missing = canonical or final_url, canonical is None
-        article.language = result.language or cfg.language
-        article.lead_image_url = result.lead_image_url
-        article.extraction_confidence = completeness(result.title, result.body, published_at,
-                                                     result.authors, cfg.validation.min_body_chars)
-        if result.title and result.body:
-            article.content_hash = content_hash(result.title, result.body)
+        article.language = extracted_article.language or cfg.language
+        article.lead_image_url = extracted_article.lead_image_url
+        article.extraction_confidence = completeness(extracted_article.title, extracted_article.body, published_at,
+                                                     extracted_article.authors, cfg.validation.min_body_chars)
+        if extracted_article.title and extracted_article.body:
+            article.content_hash = content_hash(extracted_article.title, extracted_article.body)
 
-        # ---- validate ----
+        # Validate
         t0 = time.perf_counter()
-        outcome = validate_article(result.title, result.body, result.authors, cfg.name, cfg.validation)
+        outcome = validate_article(extracted_article.title, extracted_article.body, extracted_article.authors, cfg.name, cfg.validation)
         article.status, article.failure_reason, article.needs_review = (
             outcome.status, outcome.failure_reason, outcome.needs_review)
         rows.append(ctx.row(item.url, "validate", "success" if outcome.status == "extracted" else "failed", t0,
@@ -249,7 +246,7 @@ def _process_item(session: Session, fetcher: PoliteFetcher, ctx: RunContext, ite
         if outcome.status != "extracted":
             _fail(ctx.run_id, cfg.id, item.url, "validate", outcome.failure_reason or "", outcome.status, t0)
 
-        # ---- dedupe ----
+        # Deduplicate
         if article.status in ("extracted", "needs_review"):
             t0 = time.perf_counter()
             dup = find_duplicate(session, article.canonical_url, article.content_hash)
@@ -261,7 +258,7 @@ def _process_item(session: Session, fetcher: PoliteFetcher, ctx: RunContext, ite
             else:
                 rows.append(ctx.row(item.url, "dedupe", "success", t0))
 
-    # ---- store (article + raw HTML so we can re-extract without refetching) ----
+    # Store raw HTML for future extraction without refetching.
     t0 = time.perf_counter()
     status = article.status
     session.add(article)
@@ -302,7 +299,7 @@ def run_source(engine: Engine, settings: Settings, cfg: SourceConfig, limit: int
                 try:
                     if _process_item(session, fetcher, ctx, item):
                         fetched += 1
-                except Exception as exc:  # one bad article must never abort the whole run
+                except Exception as exc:  # Continue processing other articles after rollback.
                     session.rollback()
                     stats.unhandled_errors += 1
                     fetched += 1  # count it against --limit: a request may already have gone out

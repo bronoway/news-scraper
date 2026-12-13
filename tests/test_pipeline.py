@@ -1,6 +1,5 @@
-"""End-to-end runs against a fake publisher (httpx.MockTransport + SYNTHETIC pages)."""
+"""End-to-end tests using a mock publisher and synthetic articles."""
 import httpx
-import pytest
 from sqlmodel import Session, create_engine, func, select
 
 from news_scraper.db.models import Article, ExtractionRun, SourceEndpoint
@@ -12,7 +11,7 @@ from news_scraper.settings import Settings, SourceConfig
 
 
 def page(slug: str, topic: str, canonical: str | None = None) -> str:
-    """SYNTHETIC article page with a unique body per topic (well over 300 characters)."""
+    """Build a synthetic article with topic-specific content above the minimum length."""
     canonical = canonical or f"https://t.test/a/{slug}"
     paras = "".join(
         f"<p>{topic} paragraph {i}: officials explained the details of the {topic} plan to residents on Tuesday evening, "

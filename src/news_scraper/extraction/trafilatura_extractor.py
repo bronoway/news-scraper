@@ -1,4 +1,4 @@
-"""First-pass extraction with trafilatura (JSON output + metadata)."""
+"""Extract article content and metadata with Trafilatura."""
 from __future__ import annotations
 
 import json
@@ -35,16 +35,15 @@ def extract_article(html: str, url: str) -> ExtractionResult | None:
     )
     if not raw:
         return None
-    data = json.loads(raw)
-    # JSON key names should be verified against your trafilatura version (see assumptions).
-    body = (data.get("text") or data.get("raw_text") or "").strip()
-    authors = [a.strip() for a in (data.get("author") or "").split(";") if a.strip()]
+    metadata = json.loads(raw)
+    body = (metadata.get("text") or metadata.get("raw_text") or "").strip()
+    authors = [a.strip() for a in (metadata.get("author") or "").split(";") if a.strip()]
     return ExtractionResult(
-        title=(data.get("title") or "").strip(),
+        title=(metadata.get("title") or "").strip(),
         body=body,
         authors=authors,
-        published_raw=data.get("date"),
+        published_raw=metadata.get("date"),
         canonical_url=_find_canonical(html, url),
-        language=data.get("language"),
-        lead_image_url=data.get("image"),
+        language=metadata.get("language"),
+        lead_image_url=metadata.get("image"),
     )

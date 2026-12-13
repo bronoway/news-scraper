@@ -10,9 +10,9 @@ from sqlmodel import Session, col, select
 from news_scraper.db.models import Article, ExtractionRun, SourceEndpoint, utcnow
 from news_scraper.db.queries import get_source_by_slug
 
-# ASSUMPTIONS from the project plan (not measured on real data): validate them against your source.
+# Default thresholds; tune against observed source activity.
 DEGRADED_AFTER = 3  # consecutive failed discovery runs, or fetch runs with zero successful fetches
-STALE_AFTER_HOURS = 48  # no valid article for this long (the plan assumes hourly collection)
+STALE_AFTER_HOURS = 48  # Assumes hourly collection.
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,7 @@ def _recent_fetch_runs_without_success(session: Session, source_id: int, n: int)
 
 
 def compute_health(session: Session, slug: str, days: int = 7, now: datetime | None = None) -> SourceHealth | None:
-    """`now` must be timezone-aware UTC (only tests pass it). Returns None for an unknown source."""
+    """Compute source health; return None for an unknown source. Use UTC for now."""
     src = get_source_by_slug(session, slug)
     if src is None:
         return None
@@ -73,11 +73,11 @@ def compute_health(session: Session, slug: str, days: int = 7, now: datetime | N
         .group_by(ExtractionRun.stage, ExtractionRun.status)).all()
     counts = {(stage, status): n for stage, status, n in grouped}
 
-    def n(stage: str, status: str) -> int:
+    def stage_count(stage: str, status: str) -> int:
         return counts.get((stage, status), 0)
 
     def ok_rate(stage: str) -> Rate:  # successes out of (successes + failures); retries/skips are not outcomes
-        return Rate(n(stage, "success"), n(stage, "success") + n(stage, "failed"))
+        return Rate(stage_count(stage, "success"), stage_count(stage, "success") + stage_count(stage, "failed"))
 
     new_urls = session.exec(select(func.count()).select_from(Article)
                             .where(Article.source_id == src.id, Article.discovered_at >= since)).one()
@@ -90,8 +90,11 @@ def compute_health(session: Session, slug: str, days: int = 7, now: datetime | N
         source=slug, days=days, status="ok",
         discovery_success=ok_rate("discovery"), fetch_success=ok_rate("fetch"),
         extraction_success=ok_rate("extract"), validation_pass=ok_rate("validate"),
-        duplicate_rate=Rate(n("dedupe", "skipped"), n("dedupe", "skipped") + n("dedupe", "success")),
-        new_urls=new_urls, retries=n("fetch", "retry") + n("discovery", "retry"),
+        duplicate_rate=Rate(
+            stage_count("dedupe", "skipped"),
+            stage_count("dedupe", "skipped") + stage_count("dedupe", "success")
+        ),
+        new_urls=new_urls, retries=stage_count("fetch", "retry") + stage_count("discovery", "retry"),
         last_success_at=last_success, consecutive_discovery_failures=consecutive)
     if last_success is not None:
         health.hours_since_success = (now - last_success).total_seconds() / 3600

@@ -1,4 +1,4 @@
-"""SQLite tables (SQLModel). No `from __future__ import annotations` here on purpose."""
+"""SQLModel database tables."""
 from datetime import datetime, timezone
 
 from sqlalchemy import Column, LargeBinary, UniqueConstraint
@@ -76,11 +76,7 @@ class ArticleRawHtml(SQLModel, table=True):
 
 
 class ExtractionRun(SQLModel, table=True):
-    """One row per pipeline stage event. Milestone 2 layout.
-
-    Differs from the plan's schema on purpose: article_id is NULLABLE (a discovery failure or a transient
-    fetch failure has no article row) and source_id/url were added so health metrics can be computed per source.
-    """
+    """Pipeline stage event; discovery and transient fetch failures may have no article row."""
     __tablename__ = "extraction_runs"
     id: int | None = Field(default=None, primary_key=True)
     run_id: str = Field(index=True)

@@ -1,4 +1,4 @@
-"""RSS/Atom discovery. Parses bytes we already fetched politely (feedparser never touches the network here)."""
+"""RSS and Atom parsing without network access."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -17,8 +17,7 @@ class DiscoveredUrl:
 
 def parse_feed(content: bytes) -> list[DiscoveredUrl]:
     feed = feedparser.parse(content)
-    # feedparser never raises on garbage. A real feed always reports a version (e.g. 'rss20'), even with
-    # zero items; HTML error pages and empty bodies report none (checked against feedparser's actual output).
+    # Feedparser reports a version for valid feeds, including empty feeds.
     if not feed.get("version"):
         raise ValueError(f"Not a valid feed: {feed.get('bozo_exception') or 'no feed version found'!r}")
     found: list[DiscoveredUrl] = []
