@@ -9,5 +9,6 @@ data/
 !.env.example
 !.env.demo.example
 !.env.production.example
+!.env.preview.example
 dist/
 .ruff_cache/

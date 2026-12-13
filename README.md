@@ -347,8 +347,12 @@ volumes.
 
 The default real-publisher configuration is disabled; production requires at
 least one explicitly enabled, approved source. The loopback demo publisher and
-its separate environment file are for local development only. Do not expose the
-publisher directly or assume the local demo configuration works inside Docker.
+its development environment file must not be exposed directly or assumed to
+work inside Docker. For an authenticated synthetic preview from a Windows PC,
+follow the separate [portfolio preview guide](docs/private-preview.md). It uses
+Tailscale Funnel and .env.preview.example with an isolated data/preview.db.
+The HTTPS login page is publicly reachable, but dashboard access requires an
+account. The preview must be verified through the tunnel before sharing.
 
 On a configured deployment host, copy .env.production.example to
 .env.production and replace the domain and crawler-contact placeholders.
@@ -389,7 +393,8 @@ news-scraper/
 ├── docs/
 │   ├── authentication.md
 │   ├── database.md
-│   └── deployment.md
+│   ├── deployment.md
+│   └── private-preview.md
 ├── src/news_scraper/
 │   ├── api.py
 │   ├── auth.py
@@ -418,6 +423,7 @@ news-scraper/
 ├── .env.example
 ├── .env.demo.example
 ├── .env.production.example
+├── .env.preview.example
 ├── alembic.ini
 ├── Dockerfile
 ├── compose.yaml

@@ -5,6 +5,10 @@ non-root Python application container, including the API and embedded scheduler,
 and a Caddy reverse proxy. Only Caddy publishes ports 80 and 443. The application
 requires an HTTPS origin and secure session cookies in production.
 
+For an on-demand synthetic portfolio demonstration without a purchased domain,
+see the separate [Windows preview guide](private-preview.md). It uses a local
+API and publisher behind Tailscale Funnel, not the Compose deployment.
+
 ## Before deployment
 
 - Install Docker Engine and the Docker Compose plugin.
