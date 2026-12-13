@@ -16,6 +16,12 @@ class Settings(BaseModel):
     contact_url: str = "https://example.com/contact"  # TODO: set NEWS_CONTACT_URL to a real contact
     connect_timeout: float = 10.0
     read_timeout: float = 30.0
+    max_retries: int = 2  # retries AFTER the first attempt, for transient errors only
+    backoff_base_seconds: float = 2.0  # waits base * 2**attempt: 2s, 4s
+    max_retry_after_seconds: float = 60.0  # if a server says "retry later" than this, give up for this run
+    # Scheduler. Both numbers are my ASSUMPTIONS, not measured: tune them after watching real runs.
+    scheduler_run_limit: int = 25  # max NEW articles fetched per scheduled run (25 x 5s delay ~ 2 min of fetching)
+    scheduler_jitter_seconds: int = 60  # random start offset so runs don't all hit the publisher on the exact hour
     log_level: str = "INFO"
 
     @property
@@ -44,6 +50,8 @@ class EndpointConfig(BaseModel):
 class AccessConfig(BaseModel):
     respect_robots: bool = True
     min_delay_seconds: float = 5.0
+    # If robots.txt asks for a longer gap than this (Crawl-delay), we skip the source instead of sleeping for ages.
+    max_delay_seconds: float = 120.0
     max_concurrency: int = 1
     allowed_domains: list[str]
 
