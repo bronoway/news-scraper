@@ -1,7 +1,8 @@
-"""URL normalization and hashing helpers."""
+"""URL normalization, hashing and date-parsing helpers."""
 import hashlib
 import re
 import unicodedata
+from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 _TRACKING = {"fbclid", "gclid", "mc_cid", "mc_eid", "igshid", "ref"}
@@ -38,3 +39,14 @@ def normalize_text(text: str) -> str:
 def content_hash(title: str, body: str) -> str:
     """Hash of normalized title + body (a matching title alone is never enough)."""
     return sha256_hex(normalize_text(title) + "\n" + normalize_text(body))
+
+
+def parse_iso_datetime(value: str | None) -> datetime | None:
+    """ISO-8601 string -> timezone-aware datetime. Naive values are ASSUMED to be UTC. None if unparsable."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
