@@ -1,5 +1,5 @@
 import {request, query, ApiError} from './api.js';
-import {observeArticles, markArticle, slot, updateArticleView, replaceIfChanged} from './live.mjs';
+import {observeArticles, markArticle, slot, updateArticleView, replaceIfChanged, countdownLabel} from './live.mjs';
 
 const view = document.getElementById('view');
 const banner = document.getElementById('banner');
@@ -37,17 +37,17 @@ function link(text, href, className) {
   node.href = href;
   return node;
 }
-function utc(value) {
+function utc(value, seconds = false) {
   if (!value) return '—';
   // SQLite may return naive timestamps; the pipeline stores all times in UTC.
   const input = /(?:Z|[+-]\d\d:\d\d)$/i.test(value) ? value : value + 'Z';
   const date = new Date(input);
-  return Number.isNaN(date.getTime()) ? '—' : date.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  return Number.isNaN(date.getTime()) ? '—' : date.toISOString().replace('T', ' ').slice(0, seconds ? 19 : 16) + ' UTC';
 }
 function status(value) {
-  const color = ['ok', 'extracted'].includes(value) ? '' :
-    ['degraded', 'needs_review'].includes(value) ? ' warning' :
-    ['stale', 'failed', 'extraction_failed'].includes(value) ? ' danger' : ' neutral';
+  const color = ['ok', 'extracted', 'running', 'completed'].includes(value) ? '' :
+    ['degraded', 'needs_review', 'paused', 'completed_with_errors'].includes(value) ? ' warning' :
+    ['stale', 'failed', 'extraction_failed', 'unavailable'].includes(value) ? ' danger' : ' neutral';
   return el('span', 'badge' + color, value ? value.replaceAll('_', ' ') : 'unknown');
 }
 function pageHeading(title, sub) {
@@ -260,8 +260,79 @@ function metric(label, value, caption) {
   return group('div', 'card metric', el('p', 'small muted', label),
     el('strong', null, value ?? '—'), el('p', 'small muted', caption));
 }
+function schedulerPanel(snapshot, receivedAt) {
+  const descriptions = {
+    running: 'Automatic collection is enabled. Individual jobs may be idle between scheduled runs.',
+    paused: 'Automatic execution is paused.',
+    disabled: 'The embedded scheduler is disabled; standalone collection history is shown below.',
+    unavailable: 'The embedded scheduler is expected but is not running.'
+  };
+  const panel = group('section', 'card scheduler-panel',
+    group('div', 'section-row', el('h2', null, 'Collection scheduler'), status(snapshot.state)),
+    el('p', 'muted', descriptions[snapshot.state] || 'Scheduler state is unknown.'),
+    el('p', 'small muted', 'Scheduler snapshot: ' + utc(snapshot.generated_at, true)));
+  const scheduled = new Set();
+  for (const job of snapshot.jobs) {
+    scheduled.add(JSON.stringify([job.source, job.endpoint_type, job.endpoint_url]));
+    const card = group('article', 'scheduler-job',
+      group('div', 'section-row', el('h3', null, job.source + ' · ' + job.endpoint_type),
+        status(job.running ? 'running' : 'idle')),
+      el('p', 'small muted', job.endpoint_url),
+      details([['UTC schedule', job.schedule], ['Last collection started', utc(job.last_started_at, true)],
+        ['Last collection finished', utc(job.last_finished_at, true)],
+        ['Last finished result', job.last_result ? status(job.last_result) : 'No completed run this session'],
+        ['Last discovery attempt', utc(job.last_discovery_attempt_at, true)],
+        ['Last successful discovery', utc(job.last_successful_discovery_at, true)],
+        ['Next scheduled run', utc(job.next_run_at, true)]]));
+    const countdown = el('strong', 'countdown-value', countdownLabel(job.next_run_at, snapshot.generated_at, 0));
+    if (job.next_run_at) {
+      countdown.dataset.nextRunAt = job.next_run_at;
+      countdown.dataset.generatedAt = snapshot.generated_at;
+      countdown.dataset.receivedAt = String(receivedAt);
+    }
+    card.append(group('div', 'scheduler-countdown', el('p', 'small muted', 'Next collection in'), countdown));
+    if (job.last_stats) {
+      const counts = job.last_stats;
+      card.append(details([['Discovered in last run', counts.discovered], ['Extracted', counts.extracted],
+        ['Skipped existing', counts.skipped_seen], ['Duplicates', counts.duplicates],
+        ['Needs review', counts.needs_review], ['Failed discovery / fetch / extraction',
+          counts.discovery_failed + ' / ' + counts.fetch_failed + ' / ' + counts.extraction_failed],
+        ['Unhandled errors', counts.unhandled_errors]]));
+    }
+    if (job.last_error_class) card.append(el('p', 'small muted', 'Last run exception: ' + job.last_error_class));
+    if (job.last_skipped_busy_at) card.append(el('p', 'small muted', 'Last skipped (source busy): ' + utc(job.last_skipped_busy_at, true)));
+    panel.append(card);
+  }
+  if (!snapshot.jobs.length) panel.append(el('p', 'small muted', 'No active embedded collection jobs.'));
+  const unscheduled = snapshot.discovery_history.filter(row =>
+    !scheduled.has(JSON.stringify([row.source, row.endpoint_type, row.endpoint_url])));
+  if (unscheduled.length) {
+    panel.append(el('h3', null, 'Recorded discovery history'));
+    for (const row of unscheduled) {
+      panel.append(group('article', 'scheduler-job',
+        el('h3', null, row.source + ' · ' + row.endpoint_type),
+        el('p', 'small muted', row.endpoint_url),
+        details([['Last discovery attempt', utc(row.last_discovery_attempt_at, true)],
+          ['Last successful discovery', utc(row.last_successful_discovery_at, true)]])));
+    }
+  }
+  panel.append(el('p', 'small muted', 'Full-run timestamps and results are recorded only during this process session. Discovery history is persisted.'));
+  return panel;
+}
+function updateCountdowns() {
+  if (document.hidden) return;
+  for (const node of view.querySelectorAll('[data-next-run-at]')) {
+    const label = navigator.onLine && connection.dataset.state === 'online' ?
+      countdownLabel(node.dataset.nextRunAt, node.dataset.generatedAt, performance.now() - Number(node.dataset.receivedAt)) :
+      'Awaiting fresh scheduler data';
+    if (node.textContent !== label) node.textContent = label;
+  }
+}
 async function health(signal) {
-  const [stats, sources] = await Promise.all([request('/stats/summary', {signal}), request('/sources', {signal})]);
+  const [stats, sources, scheduler] = await Promise.all([
+    request('/stats/summary', {signal}), request('/sources', {signal}),
+    request('/scheduler/status', {signal}).then(snapshot => ({snapshot, receivedAt: performance.now()}))
+  ]);
   const cards = sources.map(s => {
     const h = s.health;
     if (!h) return empty(s.name, 'Health data unavailable.');
@@ -280,10 +351,10 @@ async function health(signal) {
       metric('Extracted today', stats.articles_extracted_today, 'Since UTC midnight'),
       metric('Stored sources', stats.sources_total, stats.sources_active + ' active'),
       metric('Failed stage events', stats.failed_stage_events, 'All-time events')),
+    schedulerPanel(scheduler.snapshot, scheduler.receivedAt),
     el('h2', null, 'Source health'),
     cards.length ? group('div', 'source-list', ...cards) : empty('No source data yet', 'Run a collection before measuring source health.'),
-    group('div', 'section-row', link('View failures', '#failures', 'button secondary'),
-      el('p', 'small muted', 'Last/next scheduled run details are not available yet.'))];
+    group('div', 'section-row', link('View failures', '#failures', 'button secondary'))];
 }
 async function retryArticle(id, control, result) {
   if (state.retrying) return;
@@ -453,3 +524,4 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => loadView({force: true}));
 loadView({force: true});
 setInterval(() => loadView(), 30000);
+setInterval(updateCountdowns, 1000);

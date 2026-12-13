@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -86,6 +87,11 @@ def test_production_scheduler_shares_runner_and_shuts_down(tmp_path):
         assert runner.fetcher is fetcher
         assert client.get("/healthz").json() == {"status": "ok"}
         assert client.post("/auth/login", json={"username": "admin", "password": PASSWORD}).status_code == 200
+        data = client.get("/scheduler/status").json()
+        assert data["state"] == "running" and data["enabled"]
+        (job,) = data["jobs"]
+        assert job["source"] == cfg.id and job["last_discovery_attempt_at"]
+        assert datetime.fromisoformat(job["next_run_at"]) == scheduler.get_jobs()[0].next_run_time
         failed = client.get("/articles?status=failed").json()["items"][0]["id"]
         assert client.post(f"/articles/{failed}/retry").status_code == 200
         assert created == [cfg.id]
@@ -102,10 +108,33 @@ def test_production_scheduler_shares_runner_and_shuts_down(tmp_path):
 
 def test_scheduler_unavailable_health(tmp_path):
     engine, cfg, _ = build(tmp_path, healthy_handler)
+    create_user(engine, "admin", PASSWORD, "admin")
     app = create_app(engine, production_settings(), sources_loader=lambda: {cfg.id: cfg})
     # Without lifespan startup, an expected scheduler is unavailable.
-    client = TestClient(app, base_url=ORIGIN)
+    client = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
     assert client.get("/healthz").status_code == 503
+    assert client.post("/auth/login", json={"username": "admin", "password": PASSWORD}).status_code == 200
+    data = client.get("/scheduler/status").json()
+    assert data["enabled"] and data["state"] == "unavailable" and data["jobs"] == []
+
+
+def test_scheduler_status_before_first_collection_and_when_paused(tmp_path):
+    engine, cfg, fetcher = build(tmp_path, healthy_handler)
+    cfg.endpoints[0].schedule = "0 0 31 12 *"
+    create_user(engine, "admin", PASSWORD, "admin")
+    app = create_app(engine, production_settings(), sources_loader=lambda: {cfg.id: cfg},
+                     fetcher_factory=lambda c: fetcher)
+    with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        assert client.post("/auth/login", json={"username": "admin", "password": PASSWORD}).status_code == 200
+        data = client.get("/scheduler/status").json()
+        (job,) = data["jobs"]
+        assert data["state"] == "running" and not job["running"]
+        assert job["next_run_at"] and job["last_started_at"] is None and job["last_finished_at"] is None
+        assert job["last_discovery_attempt_at"] is None and data["discovery_history"] == []
+        app.state.scheduler.pause()
+        paused = client.get("/scheduler/status").json()
+        assert paused["state"] == "paused" and paused["jobs"][0]["next_run_at"] is None
+        app.state.scheduler.resume()
 
 
 def test_production_transport_and_host_validation(tmp_path):

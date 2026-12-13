@@ -173,3 +173,13 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .article-arrival { animation: none; }
   .connection { transition: none; }
 }
+
+.scheduler-panel { gap: 16px; }
+.scheduler-job { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; overflow-wrap: anywhere; }
+.scheduler-job dl { display: grid; grid-template-columns: minmax(115px, .46fr) minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: .88rem; }
+.scheduler-countdown { background: var(--paper); border-radius: 6px; text-align: center; padding: 12px; }
+.countdown-value { color: var(--accent); font-size: clamp(1rem, 2.6vw, 1.55rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 570px) {
+  .scheduler-job { padding: 12px; }
+  .scheduler-job dl { grid-template-columns: minmax(90px, .45fr) minmax(0, 1fr); }
+}

@@ -138,6 +138,19 @@ def test_stats_summary_empty_database(tmp_path):
         assert stats[field] == 0
 
 
+def test_disabled_scheduler_status_reports_persisted_discovery_only(api):
+    client, cfg = api
+    response = client.get("/scheduler/status")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["state"] == "disabled" and not data["enabled"] and data["jobs"] == []
+    (row,) = data["discovery_history"]
+    assert row["source"] == cfg.id and row["endpoint_url"] == cfg.endpoints[0].url
+    assert row["last_discovery_attempt_at"] and row["last_successful_discovery_at"]
+    assert row["last_discovery_attempt_at"].endswith(("Z", "+00:00"))
+    assert data["generated_at"].endswith(("Z", "+00:00"))
+
+
 def test_failures_lists_failed_stages_newest_first(api):
     client, _ = api
     failures = client.get("/failures").json()

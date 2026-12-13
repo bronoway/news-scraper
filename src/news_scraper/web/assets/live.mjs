@@ -91,3 +91,17 @@ export function replaceIfChanged(root, incoming) {
     root.replaceChildren(...incoming);
   }
 }
+
+// Measure elapsed time with a monotonic clock relative to the server snapshot.
+export function countdownLabel(nextRunAt, generatedAt, elapsedMs) {
+  if (!nextRunAt || !generatedAt || !Number.isFinite(elapsedMs)) return 'Not scheduled';
+  const next = Date.parse(nextRunAt);
+  const generated = Date.parse(generatedAt);
+  if (!Number.isFinite(next) || !Number.isFinite(generated)) return 'Not scheduled';
+  const remaining = next - generated - Math.max(0, elapsedMs);
+  if (remaining <= 0) return 'Due — awaiting scheduler update';
+  const seconds = Math.ceil(remaining / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return (hours ? hours + 'h ' : '') + minutes + 'm ' + (seconds % 60) + 's';
+}

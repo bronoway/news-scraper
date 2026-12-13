@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {observeArticles, markArticle, slot, updateArticleView, replaceIfChanged} from '../src/news_scraper/web/assets/live.mjs';
+import {observeArticles, markArticle, slot, updateArticleView, replaceIfChanged, countdownLabel} from '../src/news_scraper/web/assets/live.mjs';
 
 const items = (...ids) => ids.map(id => ({id}));
 const ids = result => [...result.arrivals];
@@ -147,6 +147,20 @@ test('other views keep unchanged nodes instead of replacing their entire content
   assert.notEqual(root.children[0], stable);
 });
 
+test('countdown uses server snapshot time plus monotonic elapsed time', () => {
+  const snapshot = '2026-12-13T12:00:00Z', next = '2026-12-13T13:00:05+00:00';
+  assert.equal(countdownLabel(next, snapshot, 0), '1h 0m 5s');
+  assert.equal(countdownLabel(next, snapshot, 1250), '1h 0m 4s');
+  assert.equal(countdownLabel(next, snapshot, 3604501), '0m 1s');
+  assert.equal(countdownLabel(next, snapshot, -200), '1h 0m 5s');
+  assert.equal(countdownLabel(next, snapshot, 3605000), 'Due — awaiting scheduler update');
+  assert.equal(countdownLabel(next, snapshot, 3700000), 'Due — awaiting scheduler update');
+  for (const [at, generated, elapsed] of [[null, snapshot, 0], ['invalid', snapshot, 0],
+      [next, 'invalid', 0], [next, snapshot, NaN]]) {
+    assert.equal(countdownLabel(at, generated, elapsed), 'Not scheduled');
+  }
+});
+
 function descendants(node) {
   return [node, ...node.children.flatMap(descendants)];
 }
@@ -163,8 +177,9 @@ class PageNode extends FakeNode {
   removeAttribute(name) { delete this.attributes[name]; }
   contains(node) { return descendants(this).includes(node); }
   querySelectorAll(selector) {
-    assert.equal(selector, '[data-article-id]');
-    return descendants(this).filter(node => node.dataset.articleId);
+    if (selector === '[data-article-id]') return descendants(this).filter(node => node.dataset.articleId);
+    assert.equal(selector, '[data-next-run-at]');
+    return descendants(this).filter(node => node.dataset.nextRunAt);
   }
   focus() { document.activeElement = this; }
   isEqualNode(other) {
@@ -195,7 +210,11 @@ test('dashboard polls visible online pages, reconciles new items and preserves f
   const nav = ['overview', 'articles', 'sources', 'health', 'failures']
     .map(value => { const node = new PageNode('a'); node.dataset.view = value; return node; });
   const skip = new PageNode('a');
-  let poll, reduced = false;
+  let poll, tick, reduced = false, role = 'viewer';
+  let scheduler = {generated_at: '2026-12-13T12:00:00Z', state: 'running', enabled: true, discovery_history: [], jobs: [{
+    source: 'demo-wire', endpoint_type: 'rss', endpoint_url: 'http://127.0.0.1:8765/feed.xml', schedule: '0 * * * *',
+    running: false, next_run_at: '2026-12-13T12:00:03Z', last_result: 'completed', last_stats: null
+  }]};
   let stored = [testArticle(5), testArticle(4), testArticle(3)];
   const calls = [];
   globalThis.Node = PageNode;
@@ -211,12 +230,14 @@ test('dashboard polls visible online pages, reconciles new items and preserves f
   };
   globalThis.location = {hash: '', replace: () => { throw Error('unexpected redirect'); }};
   Object.defineProperty(globalThis, 'navigator', {value: {onLine: true}, configurable: true});
-  globalThis.setInterval = (fn, interval) => { assert.equal(interval, 30000); poll = fn; return 1; };
+  globalThis.setInterval = (fn, interval) => { if (interval === 30000) poll = fn; else { assert.equal(interval, 1000); tick = fn; } return 1; };
   globalThis.fetch = async path => {
     calls.push(path);
     const url = new URL(path, 'http://127.0.0.1:8000');
     let data;
-    if (url.pathname === '/auth/me') data = {username: 'viewer', role: 'viewer'};
+    if (url.pathname === '/auth/me') data = {username: role, role};
+    else if (url.pathname === '/scheduler/status') data = scheduler;
+    else if (url.pathname === '/stats/summary') data = {generated_at: scheduler.generated_at, articles_total: 10, articles_extracted_today: 10, sources_total: 1, sources_active: 1, failed_stage_events: 0};
     else if (url.pathname === '/sources') data = [{slug: 'demo-wire', name: 'Demo Wire', is_active: true}];
     else if (url.pathname === '/articles') {
       const q = url.searchParams.get('q') || '';
@@ -306,5 +327,32 @@ test('dashboard polls visible online pages, reconciles new items and preserves f
   await waitFor(() => rowById(9) && !rowById(10) && currentForm() !== filterForm);
   assert.equal(notice(), '');
   assert(!rowById(9).classes.has('article-arrival'));
-  assert(!calls.some(path => path.startsWith('/stats/summary') || path.startsWith('/failures')));
+  assert(!calls.some(path => path.startsWith('/stats/summary') || path.startsWith('/failures') || path.startsWith('/scheduler/status')));
+
+  role = 'admin';
+  location.hash = '#health';
+  await events.hashchange();
+  const countdown = get('view').querySelectorAll('[data-next-run-at]')[0];
+  assert(countdown);
+  assert.equal(countdown.textContent, '0m 3s');
+  const snapshotCalls = calls.length;
+  countdown.dataset.receivedAt = String(performance.now() - 1250);
+  tick();
+  assert.equal(countdown.textContent, '0m 2s');
+  countdown.dataset.receivedAt = String(performance.now() - 5000);
+  tick();
+  assert.equal(countdown.textContent, 'Due — awaiting scheduler update');
+  assert.equal(calls.length, snapshotCalls);
+  navigator.onLine = false;
+  events.offline();
+  tick();
+  assert.equal(countdown.textContent, 'Awaiting fresh scheduler data');
+  scheduler = {...scheduler, state: 'disabled', enabled: false, jobs: [],
+    discovery_history: [{source: 'demo-wire', endpoint_type: 'rss', endpoint_url: 'http://127.0.0.1:8765/feed.xml',
+      last_discovery_attempt_at: '2026-12-13T11:00:00Z', last_successful_discovery_at: '2026-12-13T11:00:01Z'}]};
+  navigator.onLine = true;
+  await events.online();
+  assert.deepEqual(get('view').querySelectorAll('[data-next-run-at]'), []);
+  assert(descendants(get('view')).some(node => node.textContent === 'Recorded discovery history'));
+  assert(descendants(get('view')).some(node => node.textContent === '2026-12-13 11:00:01 UTC'));
 });

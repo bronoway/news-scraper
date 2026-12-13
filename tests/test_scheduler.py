@@ -1,10 +1,12 @@
 import time
+from threading import Event, Thread
 
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlmodel import Session, func, select
 
 from news_scraper.db.models import Article, ExtractionRun
+from news_scraper.pipeline.ingest import RunStats
 from news_scraper.scheduler import build_scheduler, job_id
 from news_scraper.settings import Settings, SourceConfig
 from test_pipeline import build, healthy_handler
@@ -70,7 +72,7 @@ def test_jitter_is_really_applied_to_the_trigger(tmp_path):
 
 def test_run_now_executes_the_job_through_the_real_scheduler(tmp_path):
     engine, cfg, fetcher = build(tmp_path, healthy_handler)
-    scheduler, _ = build_scheduler(engine, Settings(scheduler_jitter_seconds=0), {cfg.id: cfg},
+    scheduler, runners = build_scheduler(engine, Settings(scheduler_jitter_seconds=0), {cfg.id: cfg},
                                    scheduler=BackgroundScheduler(timezone="UTC"), run_now=True,
                                    fetcher_factory=lambda c: fetcher)
     scheduler.start()
@@ -84,6 +86,11 @@ def test_run_now_executes_the_job_through_the_real_scheduler(tmp_path):
         assert count == 4  # 2 extracted + 1 duplicate + 1 permanent failure, same as a manual run
     finally:
         scheduler.shutdown(wait=True)
+    snapshot = runners[cfg.id].run_snapshot(cfg.endpoints[0])
+    assert not snapshot["running"] and snapshot["last_result"] == "completed_with_errors"
+    assert snapshot["last_started_at"] <= snapshot["last_finished_at"]
+    assert snapshot["last_stats"]["extracted"] == 2
+    assert snapshot["last_stats"]["fetch_failed"] == 1
 
 
 def test_scheduled_run_respects_the_per_run_limit(tmp_path):
@@ -93,6 +100,8 @@ def test_scheduled_run_respects_the_per_run_limit(tmp_path):
     runners["t"].run_endpoint(cfg.endpoints[0])
     with Session(engine) as s:
         assert s.exec(select(func.count()).select_from(Article)).one() == 1
+    snapshot = runners["t"].run_snapshot(cfg.endpoints[0])
+    assert snapshot["last_result"] == "completed" and snapshot["last_stats"]["extracted"] == 1
 
 
 def test_jobs_of_one_source_share_one_fetcher_and_lock(tmp_path):
@@ -112,6 +121,10 @@ def test_overlapping_run_is_skipped_not_queued(tmp_path):
         runner.run_endpoint(cfg.endpoints[0])
     with Session(engine) as s:
         assert s.exec(select(func.count()).select_from(ExtractionRun)).one() == 0  # nothing ran
+    snapshot = runner.run_snapshot(cfg.endpoints[0])
+    assert snapshot["last_skipped_busy_at"] is not None
+    assert snapshot["last_started_at"] is None and snapshot["last_finished_at"] is None
+    assert snapshot["last_result"] is None and not snapshot["running"]
 
 
 def test_a_crashing_job_does_not_raise_and_releases_the_lock(tmp_path, monkeypatch):
@@ -125,3 +138,45 @@ def test_a_crashing_job_does_not_raise_and_releases_the_lock(tmp_path, monkeypat
     monkeypatch.setattr("news_scraper.scheduler.run_source", boom)
     runners["t"].run_endpoint(cfg.endpoints[0])  # must not raise
     assert runners["t"].lock.acquire(blocking=False)  # and the lock is free again
+    runners["t"].lock.release()
+    snapshot = runners["t"].run_snapshot(cfg.endpoints[0])
+    assert not snapshot["running"] and snapshot["last_result"] == "failed"
+    assert snapshot["last_error_class"] == "RuntimeError" and snapshot["last_stats"] is None
+    assert snapshot["last_started_at"] <= snapshot["last_finished_at"]
+
+
+def test_running_snapshot_does_not_wait_for_collection_and_is_endpoint_specific(tmp_path, monkeypatch):
+    engine, cfg, fetcher = build(tmp_path, healthy_handler)
+    cfg = two_endpoint_cfg(cfg)
+    _, runners = build_scheduler(engine, Settings(), {cfg.id: cfg}, scheduler=BackgroundScheduler(timezone="UTC"),
+                                 fetcher_factory=lambda c: fetcher)
+    runner = runners[cfg.id]
+    first, second = cfg.endpoints[:2]
+    started, release = Event(), Event()
+
+    def collect(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return RunStats(extracted=2)
+
+    monkeypatch.setattr("news_scraper.scheduler.run_source", collect)
+    thread = Thread(target=runner.run_endpoint, args=(first,))
+    thread.start()
+    try:
+        assert started.wait(3)
+        snapshot = runner.run_snapshot(first)
+        assert snapshot["running"] and snapshot["last_started_at"] is not None
+        assert snapshot["last_finished_at"] is None and snapshot["last_stats"] is None
+        runner.run_endpoint(second)
+        skipped = runner.run_snapshot(second)
+        assert skipped["last_skipped_busy_at"] is not None and not skipped["running"]
+        assert skipped["last_started_at"] is None
+    finally:
+        release.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    finished = runner.run_snapshot(first)
+    assert not finished["running"] and finished["last_result"] == "completed"
+    assert finished["last_stats"]["extracted"] == 2
+    finished["last_stats"]["extracted"] = 999
+    assert runner.run_snapshot(first)["last_stats"]["extracted"] == 2

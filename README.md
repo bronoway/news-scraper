@@ -129,8 +129,13 @@ articles on the first page receive a 200 ms entry animation. Navigation, filter
 changes, and pagination establish a fresh baseline without animations. Unchanged
 article rows remain in place and reading position is preserved when possible.
 The live announcement reports actual new articles, and reduced-motion preferences
-disable entry animations. UTC timestamps are labelled;
-scheduler run timing is not yet exposed.
+disable entry animations. UTC timestamps are labelled. Administrators can see the
+embedded scheduler state, active jobs, recorded collection starts and finishes,
+last results, discovery history and upcoming execution times in System health.
+The countdown updates locally once a second using the server's timestamp and
+elapsed monotonic time; the underlying scheduler snapshot refreshes on the existing
+30-second poll. When offline or due, it waits for fresh scheduler information
+rather than guessing a new execution time.
 
 ### Frontend development
 
@@ -274,6 +279,7 @@ documentation. Viewers can read basic source metadata and article excerpts.
 | GET | /articles | Authenticated; source, status, q (headline search), limit, offset |
 | GET | /articles/{article_id} | Authenticated; include_body=true is administrator-only |
 | GET | /stats/summary | Administrator; stored article and source counts, failed stage events |
+| GET | /scheduler/status | Administrator; embedded jobs, run state and discovery history |
 | GET | /failures | Administrator |
 | POST | /articles/{article_id}/retry | Administrator |
 | GET | /openapi.json | Administrator |
@@ -296,6 +302,23 @@ Article failure reasons are only returned to administrators.
 retrieved since UTC midnight), `sources_total`, `sources_active` (stored source
 rows), and `failed_stage_events` (all-time failed pipeline stage events, not
 unique failed articles). Empty databases return zero counts and an empty status map.
+
+`/scheduler/status` returns `generated_at` (UTC), `enabled`, `state`
+(`running`, `paused`, `disabled` or `unavailable`), `jobs` and
+`discovery_history`. Each registered job reports its source, endpoint, UTC cron
+schedule, actual APScheduler `next_run_at` (including configured jitter),
+`running`, most recent actual `last_started_at` and `last_finished_at`,
+`last_result`, `last_stats`, `last_error_class`, and the most recent runner
+busy skip when recorded. A running job can still show the previous finished
+result. A result can be `completed`, `completed_with_errors` or `failed`;
+it is null before any scheduled run finishes. The endpoint never starts a job.
+
+The SQLite discovery timestamps are persisted for manual and scheduled collections,
+but the full scheduled run lifecycle and statistics are held in memory and reset
+on process restart. They do not represent manual or standalone scheduler runs.
+Disabled or unavailable embedded schedulers have no active job list, and paused
+schedulers do not report an upcoming execution time. Server-Sent Events are not
+enabled; polling remains the transport for dashboard updates.
 
 ## Database migrations
 

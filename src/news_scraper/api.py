@@ -6,10 +6,12 @@ import logging
 import threading
 import time
 from contextlib import asynccontextmanager
+from datetime import timezone
 from typing import Callable
 from urllib.parse import urlsplit
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -26,7 +28,7 @@ from starlette.staticfiles import StaticFiles
 
 from news_scraper.auth import Auth, COOKIE_NAME, LoginRequest, session_cookie
 from news_scraper.dashboard import DASHBOARD_HTML, LOGIN_HTML, WEB_ROOT
-from news_scraper.db.models import Article, ExtractionRun, Source, User, utcnow
+from news_scraper.db.models import Article, ExtractionRun, Source, SourceEndpoint, User, utcnow
 from news_scraper.pipeline.health import Rate, SourceHealth, compute_health
 from news_scraper.pipeline.retry import retry_article
 from news_scraper.scheduler import SourceRunner, build_scheduler
@@ -280,6 +282,48 @@ def create_app(engine: Engine, settings: Settings,
         return {"generated_at": now, "articles_total": sum(counts.values()), "articles_by_status": counts,
                 "articles_extracted_today": extracted_today, "sources_total": sources,
                 "sources_active": active_sources_count, "failed_stage_events": failures}
+
+    @app.get("/scheduler/status", dependencies=[Depends(admin_user)])
+    def scheduler_status(request: Request) -> dict:
+        """Report embedded jobs and persisted discovery timestamps without starting collection."""
+        scheduler = request.app.state.scheduler
+        if not settings.embedded_scheduler:
+            scheduler_state = "disabled"
+        elif scheduler is not None and scheduler.state == STATE_RUNNING:
+            scheduler_state = "running"
+        elif scheduler is not None and scheduler.state == STATE_PAUSED:
+            scheduler_state = "paused"
+        else:
+            scheduler_state = "unavailable"
+
+        # SQLite stores these UTC timestamps without a timezone offset.
+        def timestamp(value):
+            return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
+
+        with Session(engine) as session:
+            rows = session.exec(select(Source.slug, SourceEndpoint).join(SourceEndpoint,
+                                SourceEndpoint.source_id == Source.id)
+                                .order_by(Source.slug, SourceEndpoint.endpoint_type, SourceEndpoint.url)).all()
+            discovery = [{"source": slug, "endpoint_type": ep.endpoint_type, "endpoint_url": ep.url,
+                          "last_discovery_attempt_at": timestamp(ep.last_attempt_at),
+                          "last_successful_discovery_at": timestamp(ep.last_success_at)} for slug, ep in rows]
+        history_by_endpoint = {(row["source"], row["endpoint_type"], row["endpoint_url"]): row for row in discovery}
+        jobs = []
+        if scheduler_state in ("running", "paused"):
+            for job in sorted(scheduler.get_jobs(), key=lambda item: item.id):
+                runner = getattr(job.func, "__self__", None)
+                if not isinstance(runner, SourceRunner) or not job.args:
+                    continue
+                ep = job.args[0]
+                history = history_by_endpoint.get((runner.cfg.id, ep.type, ep.url), {})
+                jobs.append({"source": runner.cfg.id, "endpoint_type": ep.type, "endpoint_url": ep.url,
+                             "schedule": ep.schedule,
+                             "next_run_at": job.next_run_time if scheduler_state == "running" else None,
+                             "last_discovery_attempt_at": history.get("last_discovery_attempt_at"),
+                             "last_successful_discovery_at": history.get("last_successful_discovery_at"),
+                             **runner.run_snapshot(ep)})
+        return {"generated_at": utcnow(), "enabled": settings.embedded_scheduler,
+                "state": scheduler_state, "jobs": jobs, "discovery_history": discovery}
 
     @app.get("/articles")
     def list_articles(source: str | None = None, status: str | None = None,
