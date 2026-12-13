@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC test fixture: an RSS feed. Not real publisher data. -->
+<rss version="2.0"><channel>
+  <title>T News</title><link>https://t.test</link><description>demo</description>
+  <item><title>One</title><link>https://t.test/a/1</link><pubDate>Thu, 10 Dec 2026 08:00:00 GMT</pubDate></item>
+  <item><title>Two</title><link>https://t.test/a/2</link><pubDate>Thu, 10 Dec 2026 07:00:00 GMT</pubDate></item>
+  <item><title>One again</title><link>https://t.test/a/1?utm_source=rss</link></item>
+  <item><title>No link</title></item>
+</channel></rss>
