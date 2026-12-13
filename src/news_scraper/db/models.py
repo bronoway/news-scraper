@@ -76,13 +76,19 @@ class ArticleRawHtml(SQLModel, table=True):
 
 
 class ExtractionRun(SQLModel, table=True):
-    """Defined now so the schema is complete; rows get written from Milestone 2."""
+    """One row per pipeline stage event. Milestone 2 layout.
+
+    Differs from the plan's schema on purpose: article_id is NULLABLE (a discovery failure or a transient
+    fetch failure has no article row) and source_id/url were added so health metrics can be computed per source.
+    """
     __tablename__ = "extraction_runs"
     id: int | None = Field(default=None, primary_key=True)
-    article_id: int = Field(foreign_key="articles.id", index=True)
-    run_id: str
-    stage: str
-    status: str
+    run_id: str = Field(index=True)
+    source_id: int = Field(foreign_key="sources.id", index=True)
+    article_id: int | None = Field(default=None, foreign_key="articles.id", index=True)
+    url: str | None = None
+    stage: str  # discovery | fetch | extract | validate | dedupe | store
+    status: str  # success | retry | failed | skipped
     error_class: str | None = None
     error_message: str | None = None
     duration_ms: int | None = None
