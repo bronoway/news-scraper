@@ -12,6 +12,7 @@ const state = {
   filters: {q: '', source: '', status: 'extracted', offset: 0, limit: 10}
 };
 const adminViews = new Set(['health', 'failures']);
+const demoSources = new Map([['demo-wire', 'DEMO WIRE'], ['tech-bulletin', 'TECH BULLETIN'], ['green-journal', 'GREEN JOURNAL']]);
 const demoImages = new Set(['ferry.svg', 'library.svg', 'garden.svg', 'workshop.svg', 'transport-app.svg']);
 const retryable = new Set(['failed', 'extraction_failed', 'needs_review']);
 
@@ -98,7 +99,7 @@ function articleImage(article) {
   const fallback = el('span', null, 'Image unavailable');
   node.append(fallback);
   // Only translate an allowlisted synthetic publisher image to our own packaged asset.
-  if (article.source !== 'demo-wire' || !article.lead_image_url) return node;
+  if (!demoSources.has(article.source) || !article.lead_image_url) return node;
   try {
     const url = new URL(article.lead_image_url);
     const filename = url.pathname.split('/').pop();
@@ -106,7 +107,7 @@ function articleImage(article) {
         url.username || url.password || url.search || url.hash ||
         url.pathname !== '/images/demo/' + filename || !demoImages.has(filename)) return node;
     const image = el('img');
-    image.alt = 'Synthetic illustration for ' + (article.title || 'Demo Wire article');
+    image.alt = 'Synthetic illustration for ' + (article.title || 'synthetic article');
     image.loading = 'lazy';
     image.addEventListener('error', () => node.replaceChildren(fallback), {once: true});
     image.src = '/assets/demo/' + filename;
@@ -117,7 +118,7 @@ function articleImage(article) {
   return node;
 }
 function articleMeta(article) {
-  const source = article.source === 'demo-wire' ? 'DEMO WIRE · SYNTHETIC' : article.source;
+  const source = demoSources.has(article.source) ? demoSources.get(article.source) + ' · SYNTHETIC' : article.source;
   return el('p', 'eyebrow', source + ' · ' + utc(article.published_at));
 }
 function articleRow(article) {
@@ -164,7 +165,7 @@ async function overview(signal) {
   const result = await request('/articles?status=extracted&limit=5', {signal});
   const items = result.items;
   const content = [slot(pageHeading('Your news overview', 'Browse the latest collected articles.'), 'heading')];
-  if (items.some(a => a.source === 'demo-wire')) content.push(slot(notice('Demo Wire stories and illustrations are fictional.'), 'notice'));
+  if (items.some(a => demoSources.has(a.source))) content.push(slot(notice('Synthetic stories and illustrations are fictional.'), 'notice'));
   if (!items.length) {
     content.push(slot(empty('No articles collected yet', 'The feed will appear after the first successful collection.'), 'empty'));
   } else {
@@ -192,7 +193,7 @@ async function feed(signal) {
     request('/sources', {signal}), request(query('/articles', params), {signal})
   ]);
   const content = [slot(pageHeading('Article feed', 'Search, filter and browse collected articles.'), 'heading')];
-  if (sources.some(s => s.slug === 'demo-wire')) content.push(slot(notice('Synthetic stories are labelled and are not real reporting.'), 'notice'));
+  if (sources.some(s => demoSources.has(s.slug))) content.push(slot(notice('Synthetic stories are labelled and are not real reporting.'), 'notice'));
   const search = el('input');
   search.type = 'search';
   search.maxLength = 200;
@@ -242,13 +243,13 @@ async function article(id, signal) {
       ['Published', utc(a.published_at)], ['Collected', utc(a.retrieved_at)], ['Status', status(a.status)],
       ['Extraction completeness', a.extraction_confidence == null ? 'n/a' : Math.round(a.extraction_confidence * 100) + '%'],
       ['Original source', safeLink(a.canonical_url || a.source_url)]]));
-  if (a.source === 'demo-wire') card.append(notice('This is fictional demonstration content. The source address belongs to the local publisher.'));
+  if (demoSources.has(a.source)) card.append(notice('This is fictional demonstration content. The source address belongs to the local publisher.'));
   return [pageHeading('Article detail', 'A short excerpt and available article metadata.'), link('← Back to article feed', '#articles'), card];
 }
 async function sourceList(signal) {
   const list = await request('/sources', {signal});
   const cards = list.map(s => group('article', 'card source-card', el('h2', null, s.name),
-    el('span', 'badge neutral', s.slug === 'demo-wire' ? 'Synthetic source' : 'Publisher'),
+    el('span', 'badge neutral', demoSources.has(s.slug) ? 'Synthetic source' : 'Publisher'),
     details([['Source ID', s.slug], ['Homepage', safeLink(s.homepage_url)], ['Enabled', s.is_active ? 'Yes' : 'No']])));
   return [pageHeading('Sources', 'Publishers stored in this private workspace.'),
     cards.length ? group('div', 'source-list', ...cards) : empty('No sources yet', 'Source records appear after collection.')];

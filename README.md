@@ -149,7 +149,7 @@ editing HTML templates; reload the browser after changing static assets.
 For a replacement frontend, use the existing authenticated API endpoints
 through the same origin rather than exposing session tokens in JavaScript.
 
-Demo Wire supplies five original SVG illustrations as article image metadata.
+The three synthetic publishers share five original SVG illustrations as article image metadata.
 The frontend only loads the known local assets, not arbitrary publisher image
 URLs. The illustrations are fictional, not photographs of actual events.
 Previously collected demo articles without image metadata show an image fallback;
@@ -157,13 +157,17 @@ new editions include the metadata automatically. No database reset is needed.
 
 ## Collecting synthetic articles
 
-Demo Wire is a fictional publisher that generates five hourly editions of
-synthetic articles. It uses stable URLs, publication timestamps and article
-content, even after a restart on the same port. Each UTC hour adds one new
-edition to the rolling five-article feed. Older editions remain accessible on
-the local publisher. Articles collected while it was running stay in the demo
-database; editions that fall out of the feed before collection are not backfilled.
-The stories are clearly labelled fictional and should not be presented as news.
+The synthetic publisher server hosts three fictional feeds. Each uses stable
+URLs, publication timestamps and article content, even after restarting on
+the same port. Each UTC hour adds one new edition to each rolling five-article
+feed. Older editions remain accessible on the local server; editions that fall
+out of the feed before collection are not backfilled. All stories are fictional.
+
+| Source ID | Category | RSS path | Scheduled minute (UTC) |
+|---|---|---|---|
+| demo-wire | General and community | /feed.xml | 00 |
+| tech-bulletin | Science and technology | /tech-bulletin/feed.xml | 20 |
+| green-journal | Environment | /green-journal/feed.xml | 40 |
 
 In a separate terminal, start the loopback-only publisher and leave it running:
 
@@ -171,16 +175,18 @@ In a separate terminal, start the loopback-only publisher and leave it running:
 uv run --no-sync python scripts/demo_publisher.py
 ```
 
-Its RSS feed is available at http://127.0.0.1:8765/feed.xml. The demo configuration
+All three feeds use http://127.0.0.1:8765 and the paths above. Each source
 keeps the five-second request delay, one concurrent fetcher and robots.txt checks.
 
 With the API stopped and `NEWS_EMBEDDED_SCHEDULER=false` in `.env.demo`, collect
-and inspect five articles in another terminal:
+and inspect up to five articles per source in another terminal (run sequentially):
 
 ```bash
 uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source demo-wire --limit 5
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source tech-bulletin --limit 5
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source green-journal --limit 5
 uv run --no-sync --env-file .env.demo python -m news_scraper.cli show-articles --source demo-wire
-uv run --no-sync --env-file .env.demo python -m news_scraper.cli health --source demo-wire
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli health-report --days 1
 ```
 
 Repeat `run-once` within the same UTC hour to verify that existing URLs are
@@ -203,6 +209,18 @@ collection commands against the same database while the embedded scheduler
 is active. Restart the application after modifying source configuration for
 embedded collection.
 
+### Source quality
+
+Use the read-only consolidated report with a migrated database:
+
+```bash
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli health-report --days 1 --format json
+```
+
+The command reports observed pipeline rates, metadata coverage, missing data,
+and source freshness. See [quality reporting](docs/quality.md) for rate definitions,
+labelled extraction checks and daily Windows Task Scheduler setup.
+
 ### Real publishers
 
 The Guardian source (`guardian-world`) is retained in [config/sources.yaml](config/sources.yaml)
@@ -223,6 +241,7 @@ with the same environment file).
 | `run-once --source ID [--limit N]` | Run one collection; limit newly fetched articles |
 | `show-articles --source ID [--limit N]` | List articles; defaults to 20 |
 | `health --source ID [--days N]` | Source health; defaults to 7 days |
+| `health-report [--days N] [--format text\|json]` | Consolidated quality report; defaults to 1 day, text |
 | `start-scheduler [--run-now]` | Standalone scheduler; optionally start jobs immediately |
 | `create-user --username NAME --role admin\|viewer` | Provision an account with a password prompt |
 | `reset-password --username NAME` | Reset password and revoke the user's sessions |
@@ -293,7 +312,7 @@ for account provisioning, cookie handling and additional details.
 Article list and detail responses include `excerpt` (up to 200 characters,
 including any ellipsis; null if no text exists) and `lead_image_url` (nullable,
 untrusted stored metadata). The frontend must not load arbitrary publisher images;
-the frontend maps only known Demo Wire image URLs to bundled same-origin illustrations. Existing rows without image metadata display a fallback. `q` searches headlines with a
+the frontend maps only allowlisted synthetic-publisher image URLs to bundled same-origin illustrations. Existing rows without image metadata display a fallback. `q` searches headlines with a
 case-insensitive literal substring, combined with existing filters and pagination.
 Article failure reasons are only returned to administrators.
 
@@ -394,7 +413,8 @@ news-scraper/
 │   ├── authentication.md
 │   ├── database.md
 │   ├── deployment.md
-│   └── private-preview.md
+│   ├── private-preview.md
+│   └── quality.md
 ├── src/news_scraper/
 │   ├── api.py
 │   ├── auth.py

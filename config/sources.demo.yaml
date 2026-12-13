@@ -20,3 +20,45 @@ sources:
       min_body_chars: 300
       require_title: true
       require_body: true
+  - id: tech-bulletin
+    name: Tech Bulletin (synthetic)
+    homepage_url: http://127.0.0.1:8765/tech-bulletin/
+    language: en
+    enabled: true
+    endpoints:
+      - type: rss
+        url: http://127.0.0.1:8765/tech-bulletin/feed.xml
+        schedule: "20 * * * *"
+    access:
+      respect_robots: true
+      min_delay_seconds: 5
+      max_concurrency: 1
+      allowed_domains:
+        - 127.0.0.1
+    extraction:
+      primary: trafilatura
+    validation:
+      min_body_chars: 300
+      require_title: true
+      require_body: true
+  - id: green-journal
+    name: Green Journal (synthetic)
+    homepage_url: http://127.0.0.1:8765/green-journal/
+    language: en
+    enabled: true
+    endpoints:
+      - type: rss
+        url: http://127.0.0.1:8765/green-journal/feed.xml
+        schedule: "40 * * * *"
+    access:
+      respect_robots: true
+      min_delay_seconds: 5
+      max_concurrency: 1
+      allowed_domains:
+        - 127.0.0.1
+    extraction:
+      primary: trafilatura
+    validation:
+      min_body_chars: 300
+      require_title: true
+      require_body: true

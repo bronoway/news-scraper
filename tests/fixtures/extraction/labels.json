@@ -1,0 +1,63 @@
+[
+  {
+    "file": "standard.html",
+    "url": "https://fixture.invalid/library?ref=sample",
+    "title": "Fictional library prepares a reading room",
+    "authors": ["Nora Vale"],
+    "date": "2026-11-03",
+    "canonical": "https://fixture.invalid/library",
+    "image": "https://fixture.invalid/images/library.svg",
+    "body_contains": ["At an invented community library, a team of volunteers is planning a quiet reading room for visitors.", "The imagined project includes a consultation on lighting and reading spaces for people with different preferences."],
+    "body_excludes": [],
+    "status": "extracted"
+  },
+  {
+    "file": "noisy.html",
+    "url": "https://fixture.invalid/workshop?ref=sample",
+    "title": "Imaginary workshop plans a repair guide",
+    "authors": ["Mika Reed"],
+    "date": "2026-11-04",
+    "canonical": "https://fixture.invalid/workshop",
+    "image": null,
+    "body_contains": ["A fictional community workshop is drafting a guide for people who want to understand the basics of repair.", "In this demonstration, the organisers ask participants to review the guide for clarity and usefulness."],
+    "body_excludes": ["PROMOTIONAL BANNER PLACEHOLDER", "FOOTER COPYRIGHT PLACEHOLDER", "Home Sport Weather"],
+    "status": "extracted"
+  },
+  {
+    "file": "no_metadata.html",
+    "url": "https://fixture.invalid/garden",
+    "title": "Imaginary garden plans new paths",
+    "authors": [],
+    "date": null,
+    "canonical": null,
+    "image": null,
+    "body_contains": ["An invented garden association is discussing the design of paths around a fictional public garden.", "The simulated planning process includes visits to a model garden and discussions of suitable materials."],
+    "body_excludes": [],
+    "status": "extracted"
+  },
+  {
+    "file": "short.html",
+    "url": "https://fixture.invalid/notice",
+    "title": "Fictional notice",
+    "authors": [],
+    "date": null,
+    "canonical": "https://fixture.invalid/notice",
+    "image": null,
+    "body_contains": ["A brief synthetic notice about an imaginary meeting."],
+    "body_excludes": [],
+    "status": "extraction_failed"
+  },
+  {
+    "file": "duplicate.html",
+    "url": "https://fixture.invalid/library-copy",
+    "title": "Fictional library prepares a reading room",
+    "authors": ["Nora Vale"],
+    "date": "2026-11-03",
+    "canonical": "https://fixture.invalid/library-copy",
+    "image": "https://fixture.invalid/images/library.svg",
+    "body_contains": ["At an invented community library, a team of volunteers is planning a quiet reading room for visitors.", "The imagined project includes a consultation on lighting and reading spaces for people with different preferences."],
+    "body_excludes": [],
+    "status": "extracted",
+    "duplicate_of": "standard.html"
+  }
+]

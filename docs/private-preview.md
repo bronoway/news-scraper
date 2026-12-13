@@ -76,7 +76,7 @@ template values unchanged.
 
 The preview database is separate from both data/demo.db and data/news.db.
 Do not repoint it to a database containing real publisher content. Keep
-config/sources.demo.yaml restricted to the synthetic publisher. If preview.db
+config/sources.demo.yaml restricted to the three synthetic feeds. If preview.db
 already exists, stop all writers, back it up and verify its sources and
 accounts before reuse.
 
@@ -104,26 +104,31 @@ In terminal 1, start the publisher and leave it running:
 uv run --no-sync python scripts/demo_publisher.py
 ```
 
-In terminal 2, preload up to five articles while the API is stopped.
+In terminal 2, preload up to five articles per synthetic feed (15 total) while the API is stopped.
 Temporarily override the scheduler setting only for this offline command;
 do not change the preview file to development mode.
 
 ```powershell
 $env:NEWS_EMBEDDED_SCHEDULER = 'false'
 try {
-    uv run --no-sync --env-file .env.preview python -m news_scraper.cli run-once --source demo-wire --limit 5
-    if ($LASTEXITCODE -ne 0) { throw 'Preview collection failed' }
+    foreach ($source in @('demo-wire', 'tech-bulletin', 'green-journal')) {
+        uv run --no-sync --env-file .env.preview python -m news_scraper.cli run-once --source $source --limit 5
+        if ($LASTEXITCODE -ne 0) { throw "Preview collection failed: $source" }
+    }
 } finally {
     Remove-Item Env:NEWS_EMBEDDED_SCHEDULER
 }
-uv run --no-sync --env-file .env.preview python -m news_scraper.cli show-articles --source demo-wire
+uv run --no-sync --env-file .env.preview python -m news_scraper.cli health-report --days 1
 ```
 
-Check that the listing contains extracted synthetic articles before serving.
+Check that the report shows extracted synthetic articles from all three sources before serving.
 If collection fails, inspect the publisher and collection logs; do not
 lower validation thresholds or use real news as a substitute. Do not run
 manual collection or a standalone scheduler against the preview database
 while the API is running.
+
+To generate a daily report without launching another scraper, see the
+[quality guide](quality.md).
 
 ## 4. Start the preview
 

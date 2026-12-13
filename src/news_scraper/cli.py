@@ -5,6 +5,7 @@ import json
 import signal
 import sys
 import warnings
+from contextlib import redirect_stdout
 from dataclasses import asdict
 
 from sqlmodel import Session, col, select
@@ -16,6 +17,7 @@ from news_scraper.db.session import get_engine, get_initialized_engine, get_read
 from news_scraper.logging_config import setup_logging
 from news_scraper.pipeline.health import compute_health
 from news_scraper.pipeline.ingest import run_source
+from news_scraper.pipeline.quality import build_quality_report, format_quality_report
 from news_scraper.settings import get_settings, load_sources
 
 
@@ -99,6 +101,23 @@ def cmd_health(args: argparse.Namespace) -> int:
     print(f"  last valid article  {last}")
     print(f"  failed discovery runs in a row: {health.consecutive_discovery_failures}")
     return 0
+
+
+
+def cmd_health_report(args: argparse.Namespace) -> int:
+    if not 1 <= args.days <= 90:
+        print("Report window must be between 1 and 90 days", file=sys.stderr)
+        return 1
+    settings = get_settings()
+    configs = load_sources(settings.sources_file)
+    engine = get_ready_engine(settings.database_url)
+    try:
+        with Session(engine) as session:
+            report = build_quality_report(session, configs, days=args.days)
+        print(json.dumps(report, indent=2) if args.format == "json" else format_quality_report(report))
+        return 0
+    finally:
+        engine.dispose()
 
 
 def cmd_start_scheduler(args: argparse.Namespace) -> int:
@@ -217,6 +236,10 @@ def main() -> int:
     health.add_argument("--source", required=True)
     health.add_argument("--days", type=int, default=7)
     health.set_defaults(func=cmd_health)
+    report = sub.add_parser("health-report", help="report quality across configured and stored sources")
+    report.add_argument("--days", type=int, default=1)
+    report.add_argument("--format", choices=("text", "json"), default="text")
+    report.set_defaults(func=cmd_health_report)
     sched = sub.add_parser("start-scheduler", help="run the scheduled jobs until Ctrl+C")
     sched.add_argument("--run-now", action="store_true", help="also run every job once immediately at startup")
     sched.set_defaults(func=cmd_start_scheduler)
@@ -232,7 +255,12 @@ def main() -> int:
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=cmd_serve)
     args = parser.parse_args()
-    setup_logging(get_settings().log_level)
+    if args.command == "health-report":
+        # The logger captures its stream at setup; reserve stdout for the report.
+        with redirect_stdout(sys.stderr):
+            setup_logging(get_settings().log_level)
+    else:
+        setup_logging(get_settings().log_level)
     try:
         return args.func(args)
     except DatabaseMigrationError as exc:

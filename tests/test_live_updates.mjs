@@ -215,7 +215,11 @@ test('dashboard polls visible online pages, reconciles new items and preserves f
     source: 'demo-wire', endpoint_type: 'rss', endpoint_url: 'http://127.0.0.1:8765/feed.xml', schedule: '0 * * * *',
     running: false, next_run_at: '2026-12-13T12:00:03Z', last_result: 'completed', last_stats: null
   }]};
-  let stored = [testArticle(5), testArticle(4), testArticle(3)];
+  let stored = [
+    {...testArticle(5), source: 'tech-bulletin', lead_image_url: 'http://127.0.0.1:8765/images/demo/transport-app.svg'},
+    {...testArticle(4), source: 'green-journal', lead_image_url: 'https://untrusted.invalid/images/demo/garden.svg'},
+    testArticle(3)
+  ];
   const calls = [];
   globalThis.Node = PageNode;
   globalThis.document = {
@@ -238,7 +242,11 @@ test('dashboard polls visible online pages, reconciles new items and preserves f
     if (url.pathname === '/auth/me') data = {username: role, role};
     else if (url.pathname === '/scheduler/status') data = scheduler;
     else if (url.pathname === '/stats/summary') data = {generated_at: scheduler.generated_at, articles_total: 10, articles_extracted_today: 10, sources_total: 1, sources_active: 1, failed_stage_events: 0};
-    else if (url.pathname === '/sources') data = [{slug: 'demo-wire', name: 'Demo Wire', is_active: true}];
+    else if (url.pathname === '/sources') data = [
+      {slug: 'demo-wire', name: 'Demo Wire', is_active: true},
+      {slug: 'tech-bulletin', name: 'Tech Bulletin', is_active: true},
+      {slug: 'green-journal', name: 'Green Journal', is_active: true}
+    ];
     else if (url.pathname === '/articles') {
       const q = url.searchParams.get('q') || '';
       const matching = stored.filter(a => a.title.toLowerCase().includes(q.toLowerCase()));
@@ -263,6 +271,10 @@ test('dashboard polls visible online pages, reconciles new items and preserves f
   assert(rowById(5));
   assert(!rowById(5).classes.has('article-arrival'));
   const retained = rowById(4);
+  assert(descendants(rowById(5)).some(node => node.textContent.startsWith('TECH BULLETIN · SYNTHETIC')));
+  assert(descendants(rowById(5)).some(node => node.tag === 'img' && node.src === '/assets/demo/transport-app.svg'));
+  assert(descendants(rowById(4)).some(node => node.textContent.startsWith('GREEN JOURNAL · SYNTHETIC')));
+  assert(!descendants(rowById(4)).some(node => node.tag === 'img'));
 
   stored.unshift(testArticle(6));
   await poll();
@@ -308,6 +320,8 @@ test('dashboard polls visible online pages, reconciles new items and preserves f
   await events.hashchange();
   assert.equal(notice(), '');
   const filterForm = currentForm();
+  assert(descendants(filterForm).some(node => node.tag === 'option' && node.value === 'green-journal'));
+  assert(descendants(filterForm).some(node => node.tag === 'option' && node.value === 'tech-bulletin'));
   const draft = descendants(filterForm).find(node => node.tag === 'input');
   draft.value = 'Story';
   document.activeElement = draft;

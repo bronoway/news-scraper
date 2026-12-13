@@ -40,12 +40,19 @@ def test_demo_config_is_isolated_and_respects_crawl_rules():
     assert demo_env["NEWS_DATABASE_URL"] == "sqlite:///data/demo.db"
     assert demo_env["NEWS_EMBEDDED_SCHEDULER"] == "false"
     sources = load_sources(ROOT / demo_env["NEWS_SOURCES_FILE"])
-    assert set(sources) == {"demo-wire"}
+    assert set(sources) == {"demo-wire", "tech-bulletin", "green-journal"}
     cfg = sources["demo-wire"]
     assert cfg.enabled and cfg.access.allowed_domains == ["127.0.0.1"]
     assert cfg.access.respect_robots and cfg.access.min_delay_seconds == 5 and cfg.access.max_concurrency == 1
     assert cfg.endpoints[0].url == "http://127.0.0.1:8765/feed.xml"
     assert cfg.endpoints[0].schedule == "0 * * * *"
+    for slug, minute in (("tech-bulletin", 20), ("green-journal", 40)):
+        channel = sources[slug]
+        assert channel.enabled and channel.access.allowed_domains == ["127.0.0.1"]
+        assert channel.access.respect_robots and channel.access.min_delay_seconds == 5
+        assert channel.access.max_concurrency == 1
+        assert channel.endpoints[0].url == f"http://127.0.0.1:8765/{slug}/feed.xml"
+        assert channel.endpoints[0].schedule == f"{minute} * * * *"
     assert not load_sources(ROOT / "config/sources.yaml")["guardian-world"].enabled
 
 
@@ -100,6 +107,47 @@ def test_real_collection_skips_repeats_and_ingests_new_edition(tmp_path, publish
             assert len({a.content_hash for a in articles}) == 6
             assert all(a.status == "extracted" and a.title.startswith("Synthetic:") for a in articles)
             assert all(a.body_char_count >= 300 and a.published_at for a in articles)
+            assert all(a.lead_image_url and a.lead_image_url.startswith(origin + "/images/demo/")
+                       for a in articles)
+    finally:
+        engine.dispose()
+
+
+def test_multiple_publishers_collect_independently(tmp_path, publisher):
+    origin, now = publisher
+    engine = get_initialized_engine(f"sqlite:///{tmp_path / 'multi.db'}")
+    configs = load_sources(ROOT / "config/sources.demo.yaml")
+    settings = Settings()
+    try:
+        all_urls = set()
+        with httpx.Client(trust_env=False) as client:
+            for slug, cfg in configs.items():
+                cfg.homepage_url = cfg.homepage_url.replace("http://127.0.0.1:8765", origin)
+                endpoint = cfg.endpoints[0]
+                endpoint.url = endpoint.url.replace("http://127.0.0.1:8765", origin)
+                items = parse_feed(client.get(endpoint.url).content)
+                assert len(items) == 5
+                assert not all_urls.intersection(item.url for item in items)
+                all_urls.update(item.url for item in items)
+                assert items == parse_feed(client.get(endpoint.url).content)
+                with PoliteFetcher(settings, cfg.access, client=httpx.Client(trust_env=False),
+                                   sleep=lambda _: None) as fetcher:
+                    first = run_source(engine, settings, cfg, fetcher=fetcher)
+                    assert (first.extracted, first.duplicates, first.unhandled_errors) == (5, 0, 0)
+                    repeat = run_source(engine, settings, cfg, fetcher=fetcher)
+                    assert (repeat.skipped_seen, repeat.extracted) == (5, 0)
+                    assert all("Synthetic:" in item.title for item in items)
+            now[0] += timedelta(hours=1)
+            for cfg in configs.values():
+                with PoliteFetcher(settings, cfg.access, client=httpx.Client(trust_env=False),
+                                   sleep=lambda _: None) as fetcher:
+                    later = run_source(engine, settings, cfg, fetcher=fetcher)
+                    assert (later.skipped_seen, later.extracted, later.duplicates) == (4, 1, 0)
+        with Session(engine) as session:
+            articles = session.exec(select(Article)).all()
+            assert len(articles) == 18
+            assert len({a.content_hash for a in articles}) == 18
+            assert len({a.source_id for a in articles}) == 3
             assert all(a.lead_image_url and a.lead_image_url.startswith(origin + "/images/demo/")
                        for a in articles)
     finally:

@@ -50,11 +50,12 @@ def test_preview_configuration(preview_settings):
     assert settings.proxy_ips == "127.0.0.1"
     assert not settings.api_docs_enabled
     sources = load_sources(ROOT / settings.sources_file)
-    assert list(sources) == ["demo-wire"]
-    source = sources["demo-wire"]
-    assert source.enabled
-    assert source.access.allowed_domains == ["127.0.0.1"]
-    assert [endpoint.url for endpoint in source.endpoints] == ["http://127.0.0.1:8765/feed.xml"]
+    assert set(sources) == {"demo-wire", "tech-bulletin", "green-journal"}
+    for slug, source in sources.items():
+        assert source.enabled
+        assert source.access.allowed_domains == ["127.0.0.1"]
+        prefix = "" if slug == "demo-wire" else "/" + slug
+        assert [endpoint.url for endpoint in source.endpoints] == [f"http://127.0.0.1:8765{prefix}/feed.xml"]
 
 
 @pytest.fixture
@@ -64,7 +65,8 @@ def proxied_preview(preview_settings):
     create_user(engine, "reviewer", PASSWORD, "viewer")
     sources = load_sources(ROOT / settings.sources_file)
     # Prevent scheduled network requests during the test.
-    sources["demo-wire"].endpoints[0].schedule = "0 0 31 12 *"
+    for source in sources.values():
+        source.endpoints[0].schedule = "0 0 31 12 *"
     app = create_app(engine, settings, sources_loader=lambda: sources)
     return ProxyHeadersMiddleware(app, trusted_hosts=settings.proxy_ips)
 
