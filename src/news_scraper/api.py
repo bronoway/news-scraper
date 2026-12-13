@@ -1,26 +1,64 @@
 """Authenticated inspection API and monitoring dashboard."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import logging
+import re
 import threading
+import time
+from contextlib import asynccontextmanager
 from typing import Callable
+from urllib.parse import urlsplit
+
+from apscheduler.schedulers.background import BackgroundScheduler
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy import func
+from sqlalchemy import func, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from news_scraper.auth import Auth, COOKIE_NAME, LoginRequest, session_cookie
 from news_scraper.dashboard import DASHBOARD_HTML, LOGIN_HTML
 from news_scraper.db.models import Article, ExtractionRun, Source, User
 from news_scraper.pipeline.health import Rate, SourceHealth, compute_health
 from news_scraper.pipeline.retry import retry_article
-from news_scraper.scheduler import SourceRunner
+from news_scraper.scheduler import SourceRunner, build_scheduler
 from news_scraper.settings import Settings, SourceConfig, load_sources
+
+
+log = logging.getLogger(__name__)
+
+
+def _inline_hashes(tag: str) -> str:
+    contents = set()
+    for page in (DASHBOARD_HTML, LOGIN_HTML):
+        contents.update(re.findall(rf"<{tag}>(.*?)</{tag}>", page, flags=re.DOTALL))
+    return " ".join(
+        "'sha256-" + base64.b64encode(hashlib.sha256(content.encode()).digest()).decode() + "'"
+        for content in sorted(contents)
+    )
+
+
+def _content_security_policy(interactive_docs: bool = False) -> str:
+    if interactive_docs:
+        scripts = "'self' 'unsafe-inline' https://cdn.jsdelivr.net"
+        styles = "'self' 'unsafe-inline' https://cdn.jsdelivr.net"
+    else:
+        scripts = "'self' " + _inline_hashes("script")
+        styles = "'self' " + _inline_hashes("style")
+    return (f"default-src 'none'; script-src {scripts}; style-src {styles}; "
+            "connect-src 'self'; img-src 'self' data: https://fastapi.tiangolo.com; "
+            "font-src 'self' data:; base-uri 'none'; object-src 'none'; "
+            "frame-ancestors 'none'; form-action 'self'")
 
 
 def _rate(r: Rate) -> dict:
@@ -50,15 +88,88 @@ def create_app(engine: Engine, settings: Settings,
                fetcher_factory: Callable[[SourceConfig], object] | None = None) -> FastAPI:
     """`sources_loader` and `fetcher_factory` exist so tests can inject a config and a fake HTTP server."""
     load = sources_loader or (lambda: load_sources(settings.sources_file))
+    settings.validate_deployment()
     auth = Auth(engine, settings)
-    app = FastAPI(title="News scraper inspection API", version="0.3.0",
-                  docs_url=None, redoc_url=None, openapi_url=None)
+    runners: dict[str, SourceRunner] = {}
+    runners_lock = threading.Lock()
+    active_sources: dict[str, SourceConfig] | None = None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        nonlocal active_sources
+        scheduler = None
+        try:
+            if settings.embedded_scheduler:
+                active_sources = load()
+                scheduler, scheduled_runners = build_scheduler(
+                    engine, settings, active_sources, scheduler=BackgroundScheduler(timezone="UTC"),
+                    fetcher_factory=fetcher_factory,
+                )
+                runners.update(scheduled_runners)
+                if not scheduler.get_jobs():
+                    raise ValueError("Embedded scheduler requires at least one enabled RSS or sitemap endpoint")
+                scheduler.start()
+                log.info("embedded_scheduler_started")
+            app.state.scheduler = scheduler
+            yield
+        finally:
+            try:
+                if scheduler is not None and scheduler.running:
+                    await run_in_threadpool(scheduler.shutdown, wait=True)
+                    log.info("embedded_scheduler_stopped")
+            finally:
+                for runner in runners.values():
+                    runner.close()
+                runners.clear()
+                active_sources = None
+                app.state.scheduler = None
+                engine.dispose()
+
+    app = FastAPI(title="News scraper inspection API", version="0.3.0", debug=False,
+                  docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.scheduler = None
+    app.state.source_runners = runners
+    production = settings.environment == "production"
+    if production:
+        app.add_middleware(TrustedHostMiddleware,
+                           allowed_hosts=[urlsplit(settings.auth_origin).hostname, "127.0.0.1", "localhost"],
+                           www_redirect=False)
+    app_policy = _content_security_policy()
+    docs_policy = _content_security_policy(interactive_docs=True)
 
     @app.middleware("http")
-    async def prevent_caching(request: Request, call_next):
-        response = await call_next(request)
+    async def security_headers(request: Request, call_next):
+        started = time.perf_counter()
+        if production and request.url.scheme != "https" and request.url.path != "/healthz":
+            response = JSONResponse({"detail": "HTTPS required"}, status_code=400)
+        else:
+            response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            docs_policy if settings.api_docs_enabled and request.url.path in ("/docs", "/redoc") else app_policy
+        )
+        if production and request.url.scheme == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        route = request.scope.get("route")
+        log.info("http_request", extra={"method": request.method, "path": getattr(route, "path", "unmatched"),
+                                         "status": response.status_code,
+                                         "duration_ms": int((time.perf_counter() - started) * 1000)})
         return response
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz(request: Request):
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            return JSONResponse({"status": "unhealthy"}, status_code=503)
+        scheduler = request.app.state.scheduler
+        if settings.embedded_scheduler and (scheduler is None or not scheduler.running):
+            return JSONResponse({"status": "unhealthy"}, status_code=503)
+        return {"status": "ok"}
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
@@ -108,14 +219,15 @@ def create_app(engine: Engine, settings: Settings,
 
     @app.get("/docs", include_in_schema=False, dependencies=[Depends(admin_user)])
     def docs():
+        if not settings.api_docs_enabled:
+            raise HTTPException(404, "Not found")
         return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title)
 
     @app.get("/redoc", include_in_schema=False, dependencies=[Depends(admin_user)])
     def redoc():
-        return get_redoc_html(openapi_url="/openapi.json", title=app.title)
-
-    runners: dict[str, SourceRunner] = {}
-    runners_lock = threading.Lock()
+        if not settings.api_docs_enabled:
+            raise HTTPException(404, "Not found")
+        return get_redoc_html(openapi_url="/openapi.json", title=app.title, with_google_fonts=False)
 
     def runner_for(cfg: SourceConfig) -> SourceRunner:
         with runners_lock:
@@ -128,7 +240,11 @@ def create_app(engine: Engine, settings: Settings,
     def dashboard(request: Request):
         if auth.user_for_token(request.cookies.get(COOKIE_NAME)) is None:
             return RedirectResponse("/login", status_code=303)
-        return HTMLResponse(DASHBOARD_HTML)
+        dashboard_html = DASHBOARD_HTML
+        if not settings.api_docs_enabled:
+            dashboard_html = dashboard_html.replace('href="/docs" hidden>/docs</a>',
+                                                     'href="/openapi.json" hidden>/openapi.json</a>')
+        return HTMLResponse(dashboard_html)
 
     @app.get("/sources", dependencies=[Depends(current_user)])
     def list_sources(days: int = Query(7, ge=1, le=90)) -> list[dict]:
@@ -206,11 +322,11 @@ def create_app(engine: Engine, settings: Settings,
                           .where(Article.id == article_id)).first()
         if slug is None:
             raise HTTPException(404, f"Article {article_id} not found")
-        cfg = load().get(slug)
-        if cfg is None:
+        cfg = (active_sources if active_sources is not None else load()).get(slug)
+        if cfg is None or (settings.embedded_scheduler and not cfg.enabled):
             raise HTTPException(409, f"Source {slug!r} is not in sources.yaml any more, so its access rules are unknown")
         runner = runner_for(cfg)
-        with runner.lock:  # Serialize retries for this source within the API process.
+        with runner.lock:  # Shares the lock with the embedded scheduler.
             try:
                 return retry_article(engine, settings, cfg, article_id, fetcher=runner.fetcher)
             except LookupError as exc:

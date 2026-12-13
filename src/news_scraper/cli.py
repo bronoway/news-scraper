@@ -2,6 +2,7 @@
 import argparse
 import getpass
 import json
+import signal
 import sys
 import warnings
 from dataclasses import asdict
@@ -25,6 +26,9 @@ def cmd_init_db(_: argparse.Namespace) -> int:
 
 def cmd_run_once(args: argparse.Namespace) -> int:
     settings = get_settings()
+    if settings.embedded_scheduler:
+        print("Use the embedded scheduler; stop the API and disable it for standalone collection.", file=sys.stderr)
+        return 1
     sources = load_sources(settings.sources_file)
     cfg = sources.get(args.source)
     if cfg is None or not cfg.enabled:
@@ -81,6 +85,9 @@ def cmd_start_scheduler(args: argparse.Namespace) -> int:
     from news_scraper.scheduler import build_scheduler  # imported here so other commands work without APScheduler
 
     settings = get_settings()
+    if settings.embedded_scheduler:
+        print("Use the embedded scheduler; stop the API and disable it for standalone collection.", file=sys.stderr)
+        return 1
     sources = load_sources(settings.sources_file)
     engine = get_initialized_engine(settings.database_url)
     try:
@@ -95,13 +102,21 @@ def cmd_start_scheduler(args: argparse.Namespace) -> int:
     print(f"Scheduler starting with {len(jobs)} job(s); cron strings are read as UTC. Press Ctrl+C to stop.")
     for job in jobs:
         print(f"  - {job.name}")
+    def stop_scheduler(signum, frame):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, stop_scheduler)
     try:
-        scheduler.start()  # blocks until Ctrl+C
+        scheduler.start()
     except (KeyboardInterrupt, SystemExit):
         print("Scheduler stopped.")
     finally:
+        signal.signal(signal.SIGTERM, previous)
+        if scheduler.running:
+            scheduler.shutdown(wait=True)
         for runner in runners.values():
             runner.close()
+        engine.dispose()
     return 0
 
 
@@ -149,6 +164,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     settings = get_settings()
     try:
         validate_auth_settings(settings)
+        settings.validate_deployment()
         if not settings.auth_cookie_secure and args.host not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("Insecure session cookies require a loopback bind address")
     except ValueError as exc:
@@ -156,7 +172,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
         return 1
     engine = get_initialized_engine(settings.database_url)
     print(f"Dashboard: {settings.auth_origin}/   API docs: {settings.auth_origin}/docs")
-    uvicorn.run(create_app(engine, settings), host=args.host, port=args.port, log_level="info", proxy_headers=False)
+    uvicorn.run(create_app(engine, settings), host=args.host, port=args.port, workers=1,
+                log_config=None, access_log=False, proxy_headers=bool(settings.proxy_ips),
+                forwarded_allow_ips=settings.proxy_ips)
     return 0
 
 

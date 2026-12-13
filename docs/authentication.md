@@ -70,3 +70,10 @@ and retention before external use.
 The users and auth_sessions tables are created by current database initialization.
 Versioned migrations are planned separately. Do not deploy publicly until production
 configuration and migrations have been completed.
+
+For the single-server production configuration, see [deployment configuration](deployment.md).
+Compose sets secure cookies and the trusted origin, runs one API worker with
+the embedded scheduler, and disables interactive Swagger/ReDoc by default.
+The administrator OpenAPI JSON remains available. Login quotas still reset
+when the application process restarts; do not scale replicas without
+shared throttling and a revised database and scheduling strategy.

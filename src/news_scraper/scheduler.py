@@ -53,6 +53,7 @@ class SourceRunner:
     def close(self) -> None:
         if self._fetcher is not None:
             self._fetcher.close()
+            self._fetcher = None
 
 
 def job_id(cfg: SourceConfig, ep: EndpointConfig) -> str:

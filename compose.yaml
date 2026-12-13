@@ -1,0 +1,73 @@
+services:
+  app:
+    build:
+      context: .
+    image: news-scraper:local
+    environment:
+      NEWS_ENVIRONMENT: production
+      NEWS_AUTH_ORIGIN: https://${NEWS_PUBLIC_HOST:?Set NEWS_PUBLIC_HOST}
+      NEWS_AUTH_COOKIE_SECURE: "true"
+      NEWS_AUTH_SESSION_TTL_SECONDS: ${NEWS_AUTH_SESSION_TTL_SECONDS:-3600}
+      NEWS_DATABASE_URL: sqlite:////app/data/news.db
+      NEWS_SOURCES_FILE: /app/config/sources.yaml
+      NEWS_CONTACT_URL: ${NEWS_CONTACT_URL:?Set NEWS_CONTACT_URL}
+      NEWS_EMBEDDED_SCHEDULER: "true"
+      NEWS_TRUSTED_PROXY_IPS: 172.29.247.2
+      NEWS_ENABLE_API_DOCS: ${NEWS_ENABLE_API_DOCS:-false}
+      NEWS_LOG_LEVEL: ${NEWS_LOG_LEVEL:-INFO}
+      NEWS_USER_AGENT_NAME: ${NEWS_USER_AGENT_NAME:-NewsScraperMVP}
+      NEWS_CONNECT_TIMEOUT: ${NEWS_CONNECT_TIMEOUT:-10}
+      NEWS_READ_TIMEOUT: ${NEWS_READ_TIMEOUT:-30}
+      NEWS_MAX_RETRIES: ${NEWS_MAX_RETRIES:-2}
+      NEWS_BACKOFF_BASE_SECONDS: ${NEWS_BACKOFF_BASE_SECONDS:-2}
+      NEWS_MAX_RETRY_AFTER_SECONDS: ${NEWS_MAX_RETRY_AFTER_SECONDS:-60}
+      NEWS_SCHEDULER_RUN_LIMIT: ${NEWS_SCHEDULER_RUN_LIMIT:-25}
+      NEWS_SCHEDULER_JITTER_SECONDS: ${NEWS_SCHEDULER_JITTER_SECONDS:-60}
+    volumes:
+      - news_data:/app/data
+      - ./config/sources.yaml:/app/config/sources.yaml:ro
+    networks:
+      backend:
+        ipv4_address: 172.29.247.3
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15m
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "8000"
+
+  proxy:
+    image: caddy:2.11.9-alpine
+    environment:
+      NEWS_PUBLIC_HOST: ${NEWS_PUBLIC_HOST:?Set NEWS_PUBLIC_HOST}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      backend:
+        ipv4_address: 172.29.247.2
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  backend:
+    ipam:
+      config:
+        - subnet: 172.29.247.0/24
+
+volumes:
+  news_data:
+  caddy_data:
+  caddy_config:

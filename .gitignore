@@ -7,3 +7,6 @@ data/
 .env
 .env.*
 !.env.example
+!.env.production.example
+dist/
+.ruff_cache/

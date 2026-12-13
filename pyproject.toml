@@ -4,13 +4,13 @@ version = "0.1.0"
 requires-python = ">=3.11"
 # Use uv to track resolved versions in uv.lock.
 dependencies = ["httpx", "feedparser", "trafilatura", "pydantic", "sqlmodel", "pyyaml",
-  "apscheduler>=3.10,<4", "fastapi", "uvicorn", "pwdlib[argon2]"]
+  "apscheduler>=3.10,<4", "fastapi", "uvicorn", "pwdlib[argon2]", "lxml", "sqlalchemy"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "ruff"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -19,3 +19,6 @@ packages = ["src/news_scraper"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]

@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field
@@ -26,6 +29,39 @@ class Settings(BaseModel):
     auth_origin: str = ""
     auth_cookie_secure: bool = True
     auth_session_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+    environment: Literal["development", "production"] = "development"
+    embedded_scheduler: bool = False
+    trusted_proxy_ips: str = ""
+    enable_api_docs: bool | None = None
+
+    @property
+    def api_docs_enabled(self) -> bool:
+        if self.enable_api_docs is not None:
+            return self.enable_api_docs
+        return self.environment == "development"
+
+    @property
+    def proxy_ips(self) -> str:
+        addresses = [value.strip() for value in self.trusted_proxy_ips.split(",") if value.strip()]
+        for address in addresses:
+            ip_address(address)  # Reject wildcards, names and broad networks.
+        return ",".join(addresses)
+
+    def validate_deployment(self) -> None:
+        self.proxy_ips
+        if self.environment != "production":
+            return
+        if not self.auth_cookie_secure or not self.auth_origin.startswith("https://"):
+            raise ValueError("Production requires an HTTPS origin and secure cookies")
+        if not self.embedded_scheduler:
+            raise ValueError("Production requires the embedded scheduler")
+        if not self.proxy_ips:
+            raise ValueError("Production requires an explicitly trusted proxy IP")
+        contact = urlsplit(self.contact_url)
+        if (contact.scheme not in ("http", "https") or not contact.hostname
+                or contact.hostname == "example.com"):
+            raise ValueError("Production requires a crawler contact URL")
+
 
     @property
     def user_agent(self) -> str:

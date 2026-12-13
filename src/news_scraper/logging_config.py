@@ -27,4 +27,8 @@ def setup_logging(level: str = "INFO") -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
+    for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access", "apscheduler"):
+        logger = logging.getLogger(logger_name)
+        logger.handlers.clear()
+        logger.propagate = True
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs every request at INFO
