@@ -6,6 +6,21 @@ validates and deduplicates records, and stores structured information in SQLite.
 It includes automated collection, an authenticated REST API and a browser-based
 dashboard for browsing articles and, for administrators, monitoring source health and extraction failures.
 
+## Languages
+
+| Language | Use |
+|---|---|
+| Python | Scraper, API, authentication, scheduling, database operations and tests |
+| JavaScript | Browser dashboard, API integration, live updates and frontend tests |
+| HTML | Dashboard and login markup |
+| CSS | Styling, responsive layouts and animations |
+| SQL | Database queries and schema migrations |
+| YAML | Source configuration, Docker Compose and GitHub Actions |
+
+Python and JavaScript are the main programming languages. HTML and CSS are
+markup and styling languages; SQL is a database query language and YAML is
+a configuration format.
+
 ## Features
 
 - RSS/Atom feeds, XML sitemaps, Google News sitemaps and sitemap indexes.
@@ -60,62 +75,167 @@ raw HTML, pipeline events, users and authentication sessions.
 
 ## Getting started
 
+### Choose an environment
+
+| Environment | Configuration file | Database | Access |
+|---|---|---|---|
+| Local demo | .env.demo | data/demo.db | Loopback HTTP |
+| Portfolio preview | .env.preview | data/preview.db | HTTPS through Tailscale Funnel |
+| Production | .env.production | Persistent Docker volume | HTTPS through Caddy |
+
+Start with the local demo. Both demo environments use three fictional
+publishers; the Guardian remains disabled. The example files are tracked
+in Git, but the actual environment files and databases are not.
+
 ### Prerequisites
 
 - Git, Python 3.11+ and [uv](https://docs.astral.sh/uv/).
-- Python 3.12 is used for CI and the production image.
-- Docker Engine with the Docker Compose plugin is needed only for container deployment.
+- Python 3.12 is used in CI and the production image.
+- Node.js 22+ is required only for JavaScript tests, not to run the dashboard.
+- Tailscale is needed only for the portfolio preview.
+- Docker Engine and Docker Compose are needed only for container deployment.
 
-### Installation
+## Start the app locally (Windows PowerShell)
 
-```bash
+Use the VS Code terminal or PowerShell. Run every command from the repository
+root (the directory containing pyproject.toml). No Docker, Tailscale or frontend
+build process is required for local access.
+
+### 1. Install or update the project
+
+For a new checkout:
+
+```powershell
 git clone https://github.com/bronoway/news-scraper.git
 cd news-scraper
 uv sync --locked --extra dev
 ```
 
-For the synthetic portfolio demo, copy the demo environment template without
-overwriting an existing configuration. On Linux/macOS:
+If the repository is already cloned, stop the running app and publisher before
+updating it; do not clone it again:
+
+```powershell
+git pull origin main
+uv sync --locked --extra dev
+```
+
+If uv is not recognized, install it from the uv documentation and reopen
+the terminal before continuing.
+
+### 2. Create the local configuration
+
+```powershell
+if (-not (Test-Path .env.demo)) { Copy-Item .env.demo.example .env.demo }
+Test-Path .env.demo
+notepad .env.demo
+```
+
+The template uses data/demo.db, config/sources.demo.yaml and
+http://127.0.0.1:8000. Keep NEWS_ENVIRONMENT=development and
+NEWS_AUTH_COOKIE_SECURE=false for this loopback-only demo. Set
+NEWS_EMBEDDED_SCHEDULER=false during initial manual collection.
+Use the preview environment, not this development configuration, for
+internet access. Check for conflicting NEWS_* process environment overrides
+in each terminal. Set NEWS_CONTACT_URL to a real crawler contact before
+collecting from a real publisher.
+
+On Linux/macOS, the equivalent non-overwriting copy command is:
 
 ```bash
 test -e .env.demo || cp .env.demo.example .env.demo
 ```
 
-On Windows PowerShell:
+The Python and uv commands below otherwise work on all supported platforms
+when run from the repository root.
+
+### 3. Initialize the database and accounts
+
+With the API and any standalone scheduler stopped:
 
 ```powershell
-if (-not (Test-Path .env.demo)) { Copy-Item .env.demo.example .env.demo }
-```
-
-The demo uses the separate `data/demo.db` database and `config/sources.demo.yaml`.
-It uses loopback HTTP for local development; do not expose it publicly. Application
-commands read the process environment; uv's `--env-file .env.demo` option loads
-the file. Check that you have no conflicting `NEWS_DATABASE_URL` or
-`NEWS_SOURCES_FILE` environment overrides before running the demo.
-Set NEWS_CONTACT_URL to a real crawler contact before collecting from a real publisher.
-
-### Initialize the database and create an account
-
-For a new database:
-
-```bash
 uv run --no-sync --env-file .env.demo python -m news_scraper.cli migrate
 uv run --no-sync --env-file .env.demo python -m news_scraper.cli db-status
 uv run --no-sync --env-file .env.demo python -m news_scraper.cli create-user --username admin --role admin
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli create-user --username reader --role viewer
 ```
 
-Choose a password of 15–128 characters at the hidden prompt. There is no default
-administrator account or password. If a database already exists from before
-Alembic was introduced, follow the [legacy database adoption instructions](docs/database.md)
-before migrating. Stop all writers and back up existing data before schema changes.
+Enter a unique 15–128 character password at each hidden prompt. There are
+no default accounts or passwords. Create each account only once per database;
+if it already exists, sign in with it or use the password reset command in the
+CLI reference. Migration is repeatable, but stop all writers and back up
+existing data before schema changes. If the database predates Alembic, follow
+the [legacy database adoption instructions](docs/database.md) first.
 
-### Run the dashboard
+### 4. Terminal 1 — start the synthetic publisher
 
-```bash
-uv run --no-sync --env-file .env.demo python -m news_scraper.cli serve
+```powershell
+uv run --no-sync python scripts/demo_publisher.py
 ```
 
-Open [http://127.0.0.1:8000/login](http://127.0.0.1:8000/login).
+Leave this terminal running. The publisher serves all three local feeds on
+port 8765. Open http://127.0.0.1:8765/feed.xml to check the Demo Wire RSS feed.
+
+### 5. Terminal 2 — preload articles
+
+With the API stopped and NEWS_EMBEDDED_SCHEDULER=false in .env.demo, run
+these commands sequentially. Each collects up to five new fictional articles;
+allow time for the configured five-second request delay.
+
+```powershell
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source demo-wire --limit 5
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source tech-bulletin --limit 5
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source green-journal --limit 5
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli health-report --days 1
+```
+
+If collection fails, check the publisher and collection logs before proceeding.
+Previously seen URLs are skipped; up to 15 articles can be preloaded from a fresh
+database. Do not start a standalone scheduler alongside the API.
+
+### 6. Terminal 2 — enable automatic collection and start the API
+
+Open the local configuration:
+
+```powershell
+notepad .env.demo
+```
+
+Set the following value, save and close the file:
+
+```dotenv
+NEWS_EMBEDDED_SCHEDULER=true
+```
+
+Then start the API and embedded scheduler:
+
+```powershell
+uv run --no-sync --env-file .env.demo python -m news_scraper.cli serve --host 127.0.0.1 --port 8000
+```
+
+Leave both terminals running. Open
+[http://127.0.0.1:8000/login](http://127.0.0.1:8000/login) in your browser.
+Use 127.0.0.1 rather than localhost to match NEWS_AUTH_ORIGIN.
+The endpoint [http://127.0.0.1:8000/healthz](http://127.0.0.1:8000/healthz)
+checks database and scheduler availability.
+
+### Everyday startup (after initial setup)
+
+Do not recreate accounts, copy over environment files or preload articles on
+every launch. Once the database is initialized and the scheduler is enabled
+in .env.demo, run these two commands from separate terminals:
+
+| Terminal | Command |
+|---|---|
+| 1: Publisher | `uv run --no-sync python scripts/demo_publisher.py` |
+| 2: API | `uv run --no-sync --env-file .env.demo python -m news_scraper.cli serve --host 127.0.0.1 --port 8000` |
+
+Open http://127.0.0.1:8000/login. The database and accounts persist across
+restarts. The scheduler collects each feed hourly at its configured minute,
+plus jitter. To shut down, press Ctrl+C in terminal 2, wait for the scheduler
+and API to stop, then press Ctrl+C in terminal 1.
+
+### Dashboard behavior
+
 Sign in using the account created above. The authenticated dashboard is at
 `/`, and interactive API documentation is available to administrators at
 `/docs` in the default development configuration. The viewer can browse the overview,
@@ -169,31 +289,15 @@ out of the feed before collection are not backfilled. All stories are fictional.
 | tech-bulletin | Science and technology | /tech-bulletin/feed.xml | 20 |
 | green-journal | Environment | /green-journal/feed.xml | 40 |
 
-In a separate terminal, start the loopback-only publisher and leave it running:
-
-```bash
-uv run --no-sync python scripts/demo_publisher.py
-```
-
 All three feeds use http://127.0.0.1:8765 and the paths above. Each source
 keeps the five-second request delay, one concurrent fetcher and robots.txt checks.
 
-With the API stopped and `NEWS_EMBEDDED_SCHEDULER=false` in `.env.demo`, collect
-and inspect up to five articles per source in another terminal (run sequentially):
-
-```bash
-uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source demo-wire --limit 5
-uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source tech-bulletin --limit 5
-uv run --no-sync --env-file .env.demo python -m news_scraper.cli run-once --source green-journal --limit 5
-uv run --no-sync --env-file .env.demo python -m news_scraper.cli show-articles --source demo-wire
-uv run --no-sync --env-file .env.demo python -m news_scraper.cli health-report --days 1
-```
-
-Repeat `run-once` within the same UTC hour to verify that existing URLs are
-skipped. If an hour boundary passes between runs, one new edition may be collected.
-For live collection and dashboard access, set `NEWS_EMBEDDED_SCHEDULER=true`
-in `.env.demo` and start the API again. The scheduler runs hourly (UTC) with its
-configured jitter. Keep the publisher running while the API collects.
+Follow [Start the app locally](#start-the-app-locally-windows-powershell) for
+initial collection and the embedded scheduler. To verify deduplication, with the
+API stopped and the embedded scheduler disabled, repeat the preload commands
+within the same UTC hour. Existing URLs are skipped; if an hour boundary passes
+between runs, one new edition per feed may be available. Restart the API after
+enabling the embedded scheduler again.
 
 Alternatively, with the API stopped and the embedded scheduler disabled, start
 standalone scheduled collection when needed:
@@ -356,6 +460,85 @@ Follow the [database guide](docs/database.md) for backup, adoption, schema
 updates and rollback. Downgrading the initial revisions can delete tables
 and data; use disposable databases for downgrade tests.
 
+## Start the online portfolio preview (Windows)
+
+Use this mode to demonstrate the synthetic dashboard through a public HTTPS
+login page protected by individual user accounts. Stop the local demo first;
+both use ports 8000 and 8765 but have separate databases.
+
+1. Install and sign in to Tailscale. Enable the required MagicDNS, HTTPS and
+   Funnel settings using the [Windows preview guide](docs/private-preview.md).
+2. From the repository root, create the preview environment file:
+
+   ```powershell
+   if (-not (Test-Path .env.preview)) { Copy-Item .env.preview.example .env.preview }
+   Test-Path .env.preview
+   (tailscale status --json | ConvertFrom-Json).Self.DNSName.TrimEnd('.')
+   notepad .env.preview
+   ```
+
+   Set NEWS_AUTH_ORIGIN to the exact HTTPS Funnel origin (no trailing slash)
+   and NEWS_CONTACT_URL to a real contact URL. Keep production mode, secure
+   cookies, the explicit trusted loopback proxy and the embedded scheduler
+   enabled. Do not replace the isolated preview database with real news data.
+3. With the API stopped, initialize the preview database and create accounts:
+
+   ```powershell
+   uv run --no-sync --env-file .env.preview python -m news_scraper.cli migrate
+   uv run --no-sync --env-file .env.preview python -m news_scraper.cli create-user --username admin --role admin
+   uv run --no-sync --env-file .env.preview python -m news_scraper.cli create-user --username reviewer1 --role viewer
+   ```
+
+   Create accounts only once and share viewer credentials privately.
+4. Start the publisher in terminal 1:
+
+   ```powershell
+   uv run --no-sync python scripts/demo_publisher.py
+   ```
+
+   In terminal 2, preload the three feeds as instructed in the
+   [preview guide](docs/private-preview.md#3-preload-articles). That guide
+   temporarily disables the embedded scheduler for offline collection
+   without weakening the production configuration. Check the quality report
+   before serving:
+
+   ```powershell
+   uv run --no-sync --env-file .env.preview python -m news_scraper.cli health-report --days 1
+   ```
+5. Start the API in terminal 2 and check it before exposing it:
+
+   ```powershell
+   uv run --no-sync --env-file .env.preview python -m news_scraper.cli serve --host 127.0.0.1 --port 8000
+   ```
+
+6. In terminal 3:
+
+   ```powershell
+   curl.exe -i http://127.0.0.1:8000/healthz
+   tailscale serve status
+   tailscale funnel status
+   ```
+
+   Confirm the correct preview API is on port 8000, health returns 200 and
+   no existing Funnel or Serve route will be replaced. Only then run:
+
+   ```powershell
+   tailscale funnel --https=443 http://127.0.0.1:8000
+   ```
+
+   Compare the HTTPS URL printed by Funnel to NEWS_AUTH_ORIGIN. Follow the external-browser
+   validation checks in the preview guide before sharing that link; do not
+   disable security controls if validation fails.
+
+For subsequent preview sessions, reuse the existing database and accounts:
+start the publisher, preview API and foreground Funnel in that order.
+To shut down, stop Funnel first with Ctrl+C and verify its route is gone,
+then stop the API and finally the publisher. The preview is available only
+while your PC is awake and all three processes are running.
+
+See [the complete preview guide](docs/private-preview.md) for account revocation,
+proxy troubleshooting, secure shutdown and external verification.
+
 ## Production deployment
 
 The supported deployment target is one Docker host with one non-root Python
@@ -375,15 +558,50 @@ account. The preview must be verified through the tunnel before sharing.
 
 On a configured deployment host, copy .env.production.example to
 .env.production and replace the domain and crawler-contact placeholders.
-Point the domain to the host, allow ports 80 and 443, and follow the
-[deployment guide](docs/deployment.md) for building, migrating and starting
-services. Upgrade existing databases only while services are stopped and
-after taking a backup.
+Point the domain to the host, allow ports 80 and 443, configure an explicitly
+approved source and follow the [deployment guide](docs/deployment.md). The first
+startup on a configured host is:
+
+```bash
+docker compose --env-file .env.production config --quiet
+docker compose --env-file .env.production build
+docker compose --env-file .env.production run --rm --no-deps app python -m news_scraper.cli migrate
+docker compose --env-file .env.production up -d
+docker compose --env-file .env.production exec app python -m news_scraper.cli create-user --username admin --role admin
+```
+
+Visit the configured HTTPS domain, and create accounts only once. To stop
+the services:
+
+```bash
+docker compose --env-file .env.production stop
+```
+
+Upgrade existing databases only while services are stopped and after taking a backup.
 
 The [database guide](docs/database.md) describes the migration step for fresh
 and existing deployments. Login throttling is process-local; do not scale
 to multiple workers or replicas without revisiting database, scheduler and
 rate-limiting design.
+
+## Startup troubleshooting
+
+| Symptom | Check |
+|---|---|
+| uv is not recognized | Install uv and reopen PowerShell; run commands from the repository root. |
+| Environment file not found | Copy the corresponding .env.*.example template to .env.demo or .env.preview; check with Test-Path. Never commit the populated file. |
+| Database is not initialized or migration is required | Stop writers, back up existing data and run migrate with the same environment file. Check db-status. |
+| Empty dashboard | Keep the publisher running, confirm the three feeds, preload while the API is stopped and check health-report. |
+| No automatic collection | Ensure NEWS_EMBEDDED_SCHEDULER=true for serving, restart the API and inspect System health as admin. |
+| Origin or HTTPS error | Local demo must use http://127.0.0.1:8000; preview must use the exact Funnel HTTPS origin. Never turn off production HTTPS or cookie security. |
+| Port already in use | Check which process owns port 8000 or 8765. Stop your existing API or publisher gracefully; do not terminate unrelated processes. |
+| Cannot log in | Check the selected environment/database and use the account created for it. If needed, reset the password with the CLI. |
+
+On Windows, inspect listening ports using:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 8000,8765 -ErrorAction SilentlyContinue
+```
 
 ## Testing and linting
 
